@@ -1,0 +1,18 @@
+name = "svitlo-push"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Запуск лише у хвилини перед межами півгодини (за 30…21 хв до :00 і :30): xx:30–39 і xx:00–09.
+[triggers]
+crons = ["0-9,30-39 * * * *"]
+
+[vars]
+ALLOWED_ORIGINS = "https://iamartko.github.io,http://localhost:8765"
+VAPID_SUBJECT = "https://iamartko.github.io/svitlo/"
+VAPID_PUBLIC = "BIgWSKz7F-C8_3Gi19iK2nxpg0VcOXeiulImH-wDWBDB6dQZ7L-wzJHlLZN4a-DpMrJ777TIF48rUEs25hwJuHs"      # приватний ключ — секрет VAPID_PRIVATE_JWK (scripts/gen-vapid.mjs)
+MAX_SENDS = "15"       # безкоштовний тариф: 10 мс CPU і 50 вихідних запитів на запуск
+
+[[d1_databases]]
+binding = "DB"
+database_name = "svitlo-push"
+database_id = "3e1f9288-480c-42c3-b76a-3b97f4999a14"

@@ -20,6 +20,11 @@ const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як
 // Щохвилинна перевірка: запит із ревалідацією (304 без тіла, якщо дані не змінились; інакше ~7 КБ gzip).
 const REFRESH_MS = 60 * 1000;
 
+// Push-сповіщення за 30 хв до зміни (сервер — worker/ на Cloudflare). Порожні значення = функцію вимкнено.
+// VAPID_PUBLIC — публічний ключ сервера (не секрет: браузер передає його push-сервісу під час підписки).
+const PUSH_API = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://svitlo-push.iamartko.workers.dev';
+const VAPID_PUBLIC = 'BIgWSKz7F-C8_3Gi19iK2nxpg0VcOXeiulImH-wDWBDB6dQZ7L-wzJHlLZN4a-DpMrJ777TIF48rUEs25hwJuHs';
+
 // Статус DTEK для години → два півгодинні слоти.
 const HOUR_TO_SLOTS = {
   yes: ['on', 'on'],
@@ -50,7 +55,7 @@ const STATE_TEXT = {
 const app = document.getElementById('app');
 let schedule = null;   // розпарсений kyiv.json
 let directory = null;  // розпарсений addresses.json
-let places = [];       // [{ id, name, street?, house?, groups: ['GPV2.1'] }]
+let places = [];       // [{ id, name, street?, house?, groups: ['GPV2.1'], notify? }]
 let activeId = null;
 let shared = null;     // тимчасова адреса з посилання ?g= (не збережена)
 const activeGroupByPlace = {};
@@ -259,7 +264,11 @@ function placeLabel(p) {
 function addOrUpdatePlace(entry, editId) {
   if (editId) {
     const i = places.findIndex(p => p.id === editId);
-    if (i >= 0) places[i] = { ...entry, id: editId };
+    if (i >= 0) {
+      const notify = places[i].notify;
+      places[i] = { ...entry, id: editId, ...(notify ? { notify } : {}) };
+      if (notify) syncPushQuietly();
+    }
     activeId = editId;
   } else {
     const dup = places.find(p => entry.street
@@ -267,6 +276,7 @@ function addOrUpdatePlace(entry, editId) {
       : !p.street && p.groups.join() === entry.groups.join());
     if (dup) {
       if (entry.name) dup.name = entry.name;
+      if (entry.name && dup.notify) syncPushQuietly();
       activeId = dup.id;
     } else {
       const id = newId();
@@ -582,6 +592,131 @@ function fillManualGroups(editing) {
 
 /* ---------- main screen ---------- */
 
+/* ---------- push notifications ---------- */
+
+const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function pushConfigured() { return Boolean(PUSH_API && VAPID_PUBLIC); }
+function pushSupported() {
+  return pushConfigured() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+function b64uToBytes(s) {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+}
+
+/** Назва адреси для тексту сповіщення. Вулицю й будинок на сервер не передаємо. */
+function notifyLabel(p) {
+  return p.name || p.groups.map(groupLabel).join(', ');
+}
+
+async function pushRegistration() {
+  return navigator.serviceWorker.getRegistration().then(r => r || navigator.serviceWorker.register('sw.js'))
+    .then(() => navigator.serviceWorker.ready);
+}
+
+/** Надсилає серверу поточний список адрес зі сповіщеннями для цього пристрою. */
+async function syncPush({ confirm, subscription } = {}) {
+  const sub = subscription || await (await pushRegistration()).pushManager.getSubscription();
+  if (!sub) return null;
+  const watched = places.filter(p => p.notify).map(p => ({ id: p.id, label: notifyLabel(p), groups: p.groups }));
+  const res = await fetch(PUSH_API.replace(/\/$/, '') + '/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subscription: sub.toJSON(), places: watched, confirm }),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!watched.length) await sub.unsubscribe().catch(() => {});
+  return res.json();
+}
+
+function syncPushQuietly() {
+  if (pushSupported()) syncPush().catch(() => {});
+}
+
+let notifyMsgTimer = null;
+function showNotifyMsg(text, sticky = false) {
+  const msg = $('#notify-msg');
+  if (!msg) return;
+  clearTimeout(notifyMsgTimer);
+  msg.textContent = text;
+  msg.hidden = !text;
+  if (text && !sticky) notifyMsgTimer = setTimeout(() => { msg.hidden = true; }, 6000);
+}
+
+async function toggleNotify() {
+  const place = currentPlace();
+  if (!place || place.transient) return;
+  if (!pushSupported()) {
+    showNotifyMsg(isIos && !isStandalone
+      ? 'На iPhone сповіщення працюють, лише якщо додати сайт на головний екран: «Поділитися» → «На початковий екран», і відкрити його звідти (iOS 16.4 або новіша).'
+      : 'Цей браузер не підтримує сповіщення.', true);
+    return;
+  }
+  const btn = $('#notify');
+  btn.disabled = true;
+  try {
+    if (place.notify) {
+      place.notify = false;
+      savePlaces();
+      renderNotifyButton(place);
+      await syncPush();
+      showNotifyMsg('Сповіщення для цієї адреси вимкнено.');
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      showNotifyMsg('Сповіщення заборонені для цього сайту. Дозвольте їх у налаштуваннях браузера й спробуйте ще раз.', true);
+      return;
+    }
+    const reg = await pushRegistration();
+    const subscription = await reg.pushManager.getSubscription()
+      || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(VAPID_PUBLIC) });
+    place.notify = true;
+    savePlaces();
+    renderNotifyButton(place);
+    await syncPush({ confirm: place.id, subscription });
+    showNotifyMsg('Сповіщення увімкнено: попередимо за 30 хвилин до вимкнення і до появи світла.');
+  } catch (err) {
+    place.notify = false;
+    savePlaces();
+    renderNotifyButton(place);
+    showNotifyMsg('Не вдалося увімкнути сповіщення. Перевірте інтернет і спробуйте ще раз.', true);
+    console.warn('push', err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderNotifyButton(place) {
+  const btn = $('#notify');
+  if (!btn) return;
+  btn.hidden = !place || place.transient || !pushConfigured() || (!pushSupported() && !isIos);
+  const on = Boolean(place?.notify);
+  btn.setAttribute('aria-pressed', String(on));
+  const label = on ? 'Сповіщення увімкнено — натисніть, щоб вимкнути' : 'Сповіщати за 30 хв до вимкнення і появи світла';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+}
+
+/** На старті: якщо дозвіл забрали — знімаємо позначки; інакше оновлюємо підписку на сервері. */
+async function checkPushOnStart() {
+  if (!places.some(p => p.notify)) return;
+  if (!pushSupported()) return;
+  const sub = Notification.permission === 'granted'
+    ? await (await pushRegistration()).pushManager.getSubscription().catch(() => null)
+    : null;
+  if (!sub) {
+    places.forEach(p => { delete p.notify; });
+    savePlaces();
+    renderMain();
+    return;
+  }
+  syncPush({ subscription: sub }).catch(() => {});
+}
+
 function showMain() {
   const place = currentPlace();
   if (!place) { showSetup({ mode: 'add' }); return; }
@@ -593,6 +728,7 @@ function showMain() {
     showSetup(p?.transient ? { mode: 'add' } : { mode: 'edit', place: p });
   });
   $('#remove').addEventListener('click', askRemove);
+  $('#notify').addEventListener('click', toggleNotify);
   $('#confirm-no').addEventListener('click', () => { $('#confirm').hidden = true; });
   $('#confirm-yes').addEventListener('click', removeCurrent);
   $('#shared-save').addEventListener('click', () => {
@@ -656,6 +792,7 @@ function renderMain() {
   $('#change').title = changeLabel;
   $('#change').setAttribute('aria-label', changeLabel);
   $('#remove').hidden = !!place.transient;
+  renderNotifyButton(place);
 
   $('#group-name').textContent = place.name || (place.groups.length > 1
     ? 'Черги ' + place.groups.map(shortGroup).join(', ')
@@ -712,6 +849,7 @@ function removeCurrent() {
   delete activeGroupByPlace[p.id];
   activeId = places[0]?.id || null;
   savePlaces();
+  if (p.notify) syncPushQuietly();
   if (places.length || shared) showMain();
   else showSetup({ mode: 'add' });
 }
@@ -918,6 +1056,12 @@ async function init() {
   loadPlaces();
 
   const query = new URLSearchParams(location.search);
+  const fromNotification = query.get('p');
+  if (fromNotification && places.some(p => p.id === fromNotification)) {
+    activeId = fromNotification;
+    savePlaces();
+    history.replaceState(null, '', location.pathname);
+  }
   const urlGroups = (query.get('g') || '').split(',').map(normalizeGroup).filter(Boolean).slice(0, 4);
   const urlStreet = (query.get('s') || '').trim().slice(0, 120);
   const urlHouse = (query.get('h') || '').trim().slice(0, 40);
@@ -948,6 +1092,7 @@ async function init() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+  checkPushOnStart().catch(() => {});
 }
 
 init();

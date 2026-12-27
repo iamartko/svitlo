@@ -1,0 +1,13 @@
+{
+  "name": "svitlo-push",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --no-warnings test/webpush.test.mjs && node --no-warnings test/notify.test.mjs && node --no-warnings test/sync.test.mjs",
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

@@ -1,0 +1,46 @@
+// node --no-warnings worker/test/sync.test.mjs — POST /sync: CORS, перевірка даних, оновлення без втрати last_key.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/index.js';
+import { bytesToB64u } from '../src/webpush.js';
+
+const sql = new DatabaseSync(':memory:');
+sql.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+const stmt = (q, a = []) => ({ bind: (...b) => stmt(q, b), run: async () => sql.prepare(q).run(...a), first: async () => sql.prepare(q).get(...a) ?? null, all: async () => ({ results: sql.prepare(q).all(...a) }) });
+const vk = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+const env = {
+  DB: { prepare: q => stmt(q), batch: async l => { for (const s of l) await s.run(); } },
+  ALLOWED_ORIGINS: 'https://iamartko.github.io,http://localhost:8765', VAPID_SUBJECT: 'https://example.org/',
+  VAPID_PUBLIC: bytesToB64u(await crypto.subtle.exportKey('raw', vk.publicKey)),
+  VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', vk.privateKey)),
+};
+const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+const subscription = { endpoint: 'https://fcm.googleapis.com/fcm/send/xyz', keys: {
+  p256dh: bytesToB64u(await crypto.subtle.exportKey('raw', ua.publicKey)), auth: bytesToB64u(crypto.getRandomValues(new Uint8Array(16))) } };
+const pushes = [];
+globalThis.fetch = async url => { pushes.push(url); return new Response(null, { status: 201 }); };
+
+const call = (body, origin = 'https://iamartko.github.io') => worker.fetch(new Request('https://w.example/sync', {
+  method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), env);
+
+let res = await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1'] }] }, 'https://evil.example');
+assert.equal(res.status, 403);
+res = await call({ subscription: { ...subscription, endpoint: 'https://evil.example/push' }, places: [] });
+assert.equal(res.status, 400);
+res = await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1', 'DROP TABLE'] }], confirm: 'abc123' });
+assert.equal(res.status, 200);
+assert.deepEqual(await res.json(), { ok: true, places: 1, confirm: 201 });
+assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://iamartko.github.io');
+assert.equal(pushes.length, 1);
+assert.equal(sql.prepare('SELECT groups FROM watches').get().groups, ',GPV6.1,');
+
+sql.exec("UPDATE watches SET last_key = '2026-12-27/38'");
+res = await call({ subscription, places: [{ id: 'abc123', label: 'Домівка', groups: ['GPV6.1'] }, { id: 'def456', label: 'Робота', groups: ['GPV2.1'] }] });
+assert.equal((await res.json()).places, 2);
+const rows = sql.prepare('SELECT place_id, label, last_key FROM watches ORDER BY place_id').all();
+assert.deepEqual(rows.map(r => [r.place_id, r.label, r.last_key]), [['abc123', 'Домівка', '2026-12-27/38'], ['def456', 'Робота', null]]);
+res = await call({ subscription, places: [] });
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM watches').get().n, 0);
+assert.equal(pushes.length, 1); // без confirm — тестового сповіщення немає
+console.log('sync: OK');
