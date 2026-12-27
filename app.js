@@ -16,6 +16,7 @@ const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
 const LS_SCHEDULE = 'svitlo.schedule';
+const LS_CODE = 'svitlo.accessCode'; // код доступу до сповіщень (видається вручну)
 const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як у системі
 // Щохвилинна перевірка: запит із ревалідацією (304 без тіла, якщо дані не змінились; інакше ~7 КБ gzip).
 const REFRESH_MS = 60 * 1000;
@@ -598,6 +599,17 @@ const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 function pushConfigured() { return Boolean(PUSH_API && VAPID_PUBLIC); }
+function accessCode() { return localStorage.getItem(LS_CODE) || ''; }
+function pushApi(path) { return PUSH_API.replace(/\/$/, '') + path; }
+
+/** Сервер відхилив код (відкликано) — прибираємо дзвіночок і позначки. */
+function dropAccess() {
+  localStorage.removeItem(LS_CODE);
+  places.forEach(p => { delete p.notify; });
+  savePlaces();
+  renderMain();
+  showNotifyMsg('Код доступу до сповіщень більше не дійсний.', true);
+}
 function pushSupported() {
   return pushConfigured() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
@@ -622,11 +634,15 @@ async function syncPush({ confirm, subscription } = {}) {
   const sub = subscription || await (await pushRegistration()).pushManager.getSubscription();
   if (!sub) return null;
   const watched = places.filter(p => p.notify).map(p => ({ id: p.id, label: notifyLabel(p), groups: p.groups }));
-  const res = await fetch(PUSH_API.replace(/\/$/, '') + '/sync', {
+  const res = await fetch(pushApi('/sync'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscription: sub.toJSON(), places: watched, confirm }),
+    body: JSON.stringify({ subscription: sub.toJSON(), places: watched, confirm, code: accessCode() }),
   });
+  if (res.status === 403) {
+    dropAccess();
+    throw Object.assign(new Error('access code rejected'), { handled: true });
+  }
   if (!res.ok) throw new Error('HTTP ' + res.status);
   if (!watched.length) await sub.unsubscribe().catch(() => {});
   return res.json();
@@ -680,6 +696,7 @@ async function toggleNotify() {
     await syncPush({ confirm: place.id, subscription });
     showNotifyMsg('Сповіщення увімкнено: попередимо за 30 хвилин до вимкнення і до появи світла.');
   } catch (err) {
+    if (err.handled) return;
     place.notify = false;
     savePlaces();
     renderNotifyButton(place);
@@ -693,7 +710,7 @@ async function toggleNotify() {
 function renderNotifyButton(place) {
   const btn = $('#notify');
   if (!btn) return;
-  btn.hidden = !place || place.transient || !pushConfigured() || (!pushSupported() && !isIos);
+  btn.hidden = !place || place.transient || !pushConfigured() || !accessCode() || (!pushSupported() && !isIos);
   const on = Boolean(place?.notify);
   btn.setAttribute('aria-pressed', String(on));
   const label = on ? 'Сповіщення увімкнено — натисніть, щоб вимкнути' : 'Сповіщати за 30 хв до вимкнення і появи світла';
@@ -704,6 +721,12 @@ function renderNotifyButton(place) {
 /** На старті: якщо дозвіл забрали — знімаємо позначки; інакше оновлюємо підписку на сервері. */
 async function checkPushOnStart() {
   if (!places.some(p => p.notify)) return;
+  if (!accessCode()) {
+    places.forEach(p => { delete p.notify; });
+    savePlaces();
+    renderMain();
+    return;
+  }
   if (!pushSupported()) return;
   const sub = Notification.permission === 'granted'
     ? await (await pushRegistration()).pushManager.getSubscription().catch(() => null)
@@ -715,6 +738,47 @@ async function checkPushOnStart() {
     return;
   }
   syncPush({ subscription: sub }).catch(() => {});
+}
+
+/* ---------- access code ---------- */
+
+function renderAccess() {
+  const box = $('#access');
+  if (box) box.hidden = !pushConfigured() || Boolean(accessCode());
+}
+
+function setupAccessForm() {
+  const open = $('#access-open'), form = $('#access-form'), input = $('#access-code'), msg = $('#access-msg');
+  const say = text => { msg.textContent = text; msg.hidden = !text; };
+  open.addEventListener('click', () => {
+    form.hidden = !form.hidden;
+    open.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden) input.focus();
+  });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const code = input.value.trim().toUpperCase();
+    if (!code) return;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    say('Перевіряємо…');
+    try {
+      const res = await fetch(pushApi('/code'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+      });
+      if (res.status === 403) { say('Код не підходить. Перевірте його й спробуйте ще раз.'); return; }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      localStorage.setItem(LS_CODE, code);
+      say('');
+      renderMain();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showNotifyMsg('Код прийнято. Біля адреси з’явився дзвіночок 🔔 — натисніть його, щоб увімкнути сповіщення за 30 хвилин.', true);
+    } catch {
+      say('Немає зв’язку із сервером. Спробуйте ще раз.');
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 function showMain() {
@@ -729,6 +793,7 @@ function showMain() {
   });
   $('#remove').addEventListener('click', askRemove);
   $('#notify').addEventListener('click', toggleNotify);
+  setupAccessForm();
   $('#confirm-no').addEventListener('click', () => { $('#confirm').hidden = true; });
   $('#confirm-yes').addEventListener('click', removeCurrent);
   $('#shared-save').addEventListener('click', () => {
@@ -793,6 +858,7 @@ function renderMain() {
   $('#change').setAttribute('aria-label', changeLabel);
   $('#remove').hidden = !!place.transient;
   renderNotifyButton(place);
+  renderAccess();
 
   $('#group-name').textContent = place.name || (place.groups.length > 1
     ? 'Черги ' + place.groups.map(shortGroup).join(', ')

@@ -135,6 +135,14 @@
       <p>Джерело: <a href="https://www.dtek-kem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайт ДТЕК Київські електромережі</a>. Графік може змінюватися — у разі сумнівів перевіряйте на сайті.</p>
       <p><button id="share" class="btn link">Поділитися посиланням на цю адресу</button></p>
       <input id="share-fallback" class="share-fallback" type="text" readonly hidden aria-label="Посилання для копіювання">
+      <div id="access" class="access" hidden>
+        <button id="access-open" class="btn link" type="button" aria-expanded="false">Маю код доступу</button>
+        <form id="access-form" class="access-form" hidden>
+          <input id="access-code" type="text" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Код, наприклад ABCD-2345" aria-label="Код доступу">
+          <button class="btn small" type="submit">Застосувати</button>
+        </form>
+        <p id="access-msg" class="access-msg" role="status" hidden></p>
+      </div>
       <div class="theme-switch" role="group" aria-label="Тема оформлення"></div>
     </footer>
   </template>

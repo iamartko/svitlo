@@ -320,3 +320,12 @@ a { color: inherit; }
   margin: -4px 2px 14px; padding: 10px 12px; border-radius: 12px;
   background: var(--card); border: 1px solid var(--border); font-size: 15px; color: var(--text);
 }
+
+/* access code for notifications */
+.access { margin: 4px 0; }
+.access-form { display: flex; gap: 8px; justify-content: center; margin: 6px 0; }
+.access-form input {
+  font: inherit; font-size: 16px; padding: 8px 12px; border-radius: 10px; width: 14em; max-width: 60vw;
+  border: 1px solid var(--border); background: var(--card); color: var(--text); text-transform: uppercase;
+}
+.access-msg { margin: 4px 0; }

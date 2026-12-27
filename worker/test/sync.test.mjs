@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import worker from '../src/index.js';
+import worker, { hashCode } from '../src/index.js';
 import { bytesToB64u } from '../src/webpush.js';
 
 const sql = new DatabaseSync(':memory:');
@@ -18,29 +18,42 @@ const env = {
 const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
 const subscription = { endpoint: 'https://fcm.googleapis.com/fcm/send/xyz', keys: {
   p256dh: bytesToB64u(await crypto.subtle.exportKey('raw', ua.publicKey)), auth: bytesToB64u(crypto.getRandomValues(new Uint8Array(16))) } };
+sql.prepare('INSERT INTO codes (code_hash, note, created_at, revoked_at) VALUES (?, ?, 0, ?)').run(await hashCode('K7M2QX4P'), 'test', null);
+sql.prepare('INSERT INTO codes (code_hash, note, created_at, revoked_at) VALUES (?, ?, 0, ?)').run(await hashCode('OLDOLD99'), 'old', 1);
+const code = 'k7m2-qx4p'; // регістр і дефіс не важливі
 const pushes = [];
 globalThis.fetch = async url => { pushes.push(url); return new Response(null, { status: 201 }); };
 
-const call = (body, origin = 'https://iamartko.github.io') => worker.fetch(new Request('https://w.example/sync', {
+const call = (body, origin = 'https://iamartko.github.io', path = '/sync') => worker.fetch(new Request('https://w.example' + path, {
   method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), env);
 
-let res = await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1'] }] }, 'https://evil.example');
+// POST /code
+assert.equal((await call({ code }, undefined, '/code')).status, 200);
+assert.equal((await call({ code: 'WRONG123' }, undefined, '/code')).status, 403);
+assert.equal((await call({ code: 'OLDOLD99' }, undefined, '/code')).status, 403); // відкликаний
+// /sync без коду або з поганим кодом — 403
+assert.equal((await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1'] }] })).status, 403);
+assert.equal((await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1'] }], code: 'WRONG123' })).status, 403);
+
+let res = await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1'] }], code }, 'https://evil.example');
 assert.equal(res.status, 403);
 res = await call({ subscription: { ...subscription, endpoint: 'https://evil.example/push' }, places: [] });
 assert.equal(res.status, 400);
-res = await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1', 'DROP TABLE'] }], confirm: 'abc123' });
+res = await call({ subscription, places: [{ id: 'abc123', label: 'Дім', groups: ['GPV6.1', 'DROP TABLE'] }], confirm: 'abc123', code });
 assert.equal(res.status, 200);
 assert.deepEqual(await res.json(), { ok: true, places: 1, confirm: 201 });
 assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://iamartko.github.io');
 assert.equal(pushes.length, 1);
 assert.equal(sql.prepare('SELECT groups FROM watches').get().groups, ',GPV6.1,');
+assert.equal(sql.prepare('SELECT code_hash FROM watches').get().code_hash, await hashCode('K7M2QX4P'));
 
 sql.exec("UPDATE watches SET last_key = '2026-12-27/38'");
-res = await call({ subscription, places: [{ id: 'abc123', label: 'Домівка', groups: ['GPV6.1'] }, { id: 'def456', label: 'Робота', groups: ['GPV2.1'] }] });
+res = await call({ subscription, places: [{ id: 'abc123', label: 'Домівка', groups: ['GPV6.1'] }, { id: 'def456', label: 'Робота', groups: ['GPV2.1'] }], code });
 assert.equal((await res.json()).places, 2);
 const rows = sql.prepare('SELECT place_id, label, last_key FROM watches ORDER BY place_id').all();
 assert.deepEqual(rows.map(r => [r.place_id, r.label, r.last_key]), [['abc123', 'Домівка', '2026-12-27/38'], ['def456', 'Робота', null]]);
-res = await call({ subscription, places: [] });
+res = await call({ subscription, places: [] }); // вимкнути можна й без коду
+assert.equal(res.status, 200);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM watches').get().n, 0);
 assert.equal(pushes.length, 1); // без confirm — тестового сповіщення немає
 console.log('sync: OK');

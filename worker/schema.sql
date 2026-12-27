@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS watches (
   place_id   TEXT NOT NULL,          -- id адреси в localStorage пристрою
   label      TEXT NOT NULL,          -- «Дім», «Робота» або назва вулиці
   groups     TEXT NOT NULL,          -- ',GPV6.1,' або ',GPV2.1,GPV20.1,'
-  last_key   TEXT,                   -- останнє подія, про яку вже сповістили ('2026-12-27/38')
+  last_key   TEXT,                   -- остання подія, про яку вже сповістили ('2026-12-27/38')
+  code_hash  TEXT,                   -- SHA-256 коду доступу, з яким увімкнено сповіщення
   created_at INTEGER NOT NULL,
   PRIMARY KEY (endpoint, place_id)
 );
@@ -16,4 +17,12 @@ CREATE TABLE IF NOT EXISTS watches (
 CREATE TABLE IF NOT EXISTS runs (
   event_key TEXT PRIMARY KEY,
   done_at   INTEGER NOT NULL
+);
+
+-- Коди доступу до сповіщень (окремий код для кожної людини). Зберігаємо лише SHA-256 коду.
+CREATE TABLE IF NOT EXISTS codes (
+  code_hash  TEXT PRIMARY KEY,
+  note       TEXT NOT NULL,          -- для кого код («мама», «Олег»)
+  created_at INTEGER NOT NULL,
+  revoked_at INTEGER
 );

@@ -1,5 +1,5 @@
 // svitlo-push: сповіщення за 30 хв до зміни стану світла для адрес із сайту «Світло».
-//   fetch     — POST /sync: сторінка надсилає підписку браузера і список адрес зі сповіщеннями.
+//   fetch     — POST /code: перевірка коду доступу; POST /sync: підписка браузера і список адрес зі сповіщеннями.
 //   scheduled — щохвилини у вікні перед межею півгодини рахує, кому змінюється стан, і надсилає Web Push.
 import { importVapidKey, sendPush, b64uToBytes } from './webpush.js';
 import { kyivParts, addDaysYmd, slotTime, indexFacts, daySchedule, worstState } from './schedule.js';
@@ -20,10 +20,11 @@ export default {
     if (env.DEV_ROUTES === '1' && url.pathname === '/__dev/run') {
       return json(await runNotifications(env, new Date(url.searchParams.get('at') || Date.now())));
     }
-    if (request.method === 'POST' && url.pathname === '/sync') {
+    const routes = { '/sync': handleSync, '/code': handleCode };
+    if (request.method === 'POST' && routes[url.pathname]) {
       if (!cors) return json({ error: 'origin not allowed' }, 403);
       try {
-        return json(await handleSync(request, env), 200, cors);
+        return json(await routes[url.pathname](request, env), 200, cors);
       } catch (err) {
         return json({ error: err.message }, err.status || 500, cors);
       }
@@ -69,14 +70,45 @@ function cleanPlace(p) {
   return { id: p.id, label, groups: ',' + groups.join(',') + ',' };
 }
 
-async function handleSync(request, env) {
+async function readJson(request) {
   const text = await request.text();
   if (text.length > 8000) throw new HttpError(413, 'too large');
-  let data;
-  try { data = JSON.parse(text); } catch { throw new HttpError(400, 'bad json'); }
+  try { return JSON.parse(text); } catch { throw new HttpError(400, 'bad json'); }
+}
+
+/** Код доступу: регістр, пробіли й дефіси не важливі. */
+export function normalizeCode(code) {
+  return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export async function hashCode(code) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('svitlo:' + normalizeCode(code)));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Повертає hash дійсного коду або кидає 403. */
+async function requireCode(env, code) {
+  const normalized = normalizeCode(code);
+  if (normalized.length < 6 || normalized.length > 32) throw new HttpError(403, 'code');
+  const hash = await hashCode(normalized);
+  const row = await env.DB.prepare('SELECT revoked_at FROM codes WHERE code_hash = ?').bind(hash).first();
+  if (!row || row.revoked_at) throw new HttpError(403, 'code');
+  return hash;
+}
+
+async function handleCode(request, env) {
+  const data = await readJson(request);
+  await requireCode(env, data.code);
+  return { ok: true };
+}
+
+async function handleSync(request, env) {
+  const data = await readJson(request);
   const sub = data.subscription;
   if (!validSubscription(sub)) throw new HttpError(400, 'bad subscription');
   const places = (Array.isArray(data.places) ? data.places : []).slice(0, MAX_PLACES).map(cleanPlace);
+  // Вимкнути сповіщення можна завжди; увімкнути — лише з дійсним кодом.
+  const codeHash = places.length ? await requireCode(env, data.code) : null;
 
   const db = env.DB;
   const ids = places.map(p => p.id);
@@ -85,9 +117,10 @@ async function handleSync(request, env) {
       ? db.prepare(`DELETE FROM watches WHERE endpoint = ? AND place_id NOT IN (${ids.map(() => '?').join(',')})`).bind(sub.endpoint, ...ids)
       : db.prepare('DELETE FROM watches WHERE endpoint = ?').bind(sub.endpoint),
     ...places.map(p => db.prepare(
-      `INSERT INTO watches (endpoint, p256dh, auth, place_id, label, groups, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (endpoint, place_id) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label, groups = excluded.groups`
-    ).bind(sub.endpoint, sub.keys.p256dh, sub.keys.auth, p.id, p.label, p.groups, Date.now())),
+      `INSERT INTO watches (endpoint, p256dh, auth, place_id, label, groups, code_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (endpoint, place_id) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label,
+         groups = excluded.groups, code_hash = excluded.code_hash`
+    ).bind(sub.endpoint, sub.keys.p256dh, sub.keys.auth, p.id, p.label, p.groups, codeHash, Date.now())),
   ];
   await db.batch(stmts);
 
@@ -157,8 +190,11 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
   const db = env.DB;
   if (await db.prepare('SELECT 1 FROM runs WHERE event_key = ?').bind(due.key).first()) return { skipped: 'done', key: due.key };
 
+  // Лише адреси з дійсним (не відкликаним) кодом доступу.
   const rows = (await db.prepare(
-    'SELECT rowid AS id, endpoint, p256dh, auth, place_id, label, groups FROM watches WHERE last_key IS NULL OR last_key <> ?'
+    `SELECT w.rowid AS id, w.endpoint, w.p256dh, w.auth, w.place_id, w.label, w.groups
+     FROM watches w JOIN codes c ON c.code_hash = w.code_hash AND c.revoked_at IS NULL
+     WHERE w.last_key IS NULL OR w.last_key <> ?`
   ).bind(due.key).all()).results;
 
   let schedule = null;
@@ -179,7 +215,7 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
     return cache.get(g);
   };
 
-  const quiet = [];   // зміни немає — просто позначаємо подію як оброблену
+  let quiet = 0;     // зміни немає — нічого не пишемо в базу (подію закриває таблиця runs)
   const toSend = [];
   for (const row of rows) {
     const groups = row.groups.split(',').filter(Boolean);
@@ -187,7 +223,7 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
     const states = days[0].slots.map((_, i) => worstState(days.map(d => d.slots[i])));
     const approximate = days.some(d => d.kinds[due.k >= 48 ? 1 : 0] === 'plan');
     const msg = describeChange(states, due.k, row.label, approximate);
-    if (msg) toSend.push({ row, msg }); else quiet.push(row.id);
+    if (msg) toSend.push({ row, msg }); else quiet++;
   }
 
   const maxSends = Number(env.MAX_SENDS) || 15;
@@ -212,8 +248,10 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
     }
   }
 
+  // У базу пишемо лише тих, кому надіслали: адреси без змін не позначаємо (економія записів D1).
+  // Якщо частина лишилася на наступну хвилину, адреси без змін просто перевіряться ще раз.
   const stmts = [];
-  const done = [...quiet, ...sent];
+  const done = sent;
   for (let i = 0; i < done.length; i += 90) {
     const chunk = done.slice(i, i + 90);
     stmts.push(db.prepare(`UPDATE watches SET last_key = ? WHERE rowid IN (${chunk.map(() => '?').join(',')})`).bind(due.key, ...chunk));
@@ -224,5 +262,5 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
     stmts.push(db.prepare('DELETE FROM runs WHERE done_at < ?').bind(Date.now() - 3 * 86400000));
   }
   if (stmts.length) await db.batch(stmts);
-  return { key: due.key, checked: rows.length, sent: sent.length, quiet: quiet.length, removed: gone.size, pending: retry };
+  return { key: due.key, checked: rows.length, sent: sent.length, quiet, removed: gone.size, pending: retry };
 }
