@@ -43,7 +43,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; touch-action: pan-x pan-y; } /* без масштабування щипком і подвійним тапом */
 body {
   margin: 0;
   background: var(--bg);
@@ -140,7 +140,7 @@ a { color: inherit; }
 .now .state { font-size: 28px; font-weight: 800; line-height: 1.2; margin: 6px 0 2px; }
 .now .until { font-size: 20px; line-height: 1.3; }
 .now .next { color: var(--muted); margin-top: 6px; font-size: 16px; }
-.now.on { background: #dcfce7; color: #14532d; }
+.now.on { background: #22c55e; color: #052e16; }
 .now.off { background: #1f2937; color: #f9fafb; }
 .now.maybe { background: #fef3c7; color: #78350f; }
 .now.unknown { background: var(--card); }

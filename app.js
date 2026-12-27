@@ -47,6 +47,13 @@ const ICONS = {
 };
 
 
+/* Сайт завжди одного розміру: блокуємо масштабування щипком.
+   iOS Safari ігнорує user-scalable=no у viewport, тому додатково гасимо жести тут. */
+['gesturestart', 'gesturechange', 'gestureend'].forEach(t =>
+  document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false }); // щипок на тачпаді
+
 const STATE_TEXT = {
   on: { icon: ICONS.on, title: 'Світло є' },
   off: { icon: ICONS.off, title: 'Світла немає' },
