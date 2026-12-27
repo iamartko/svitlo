@@ -299,3 +299,15 @@ a { color: inherit; }
   background: var(--bg); color: var(--text); font-size: 15px;
 }
 .foot .scope { font-weight: 600; color: var(--text); }
+
+/* house number suggestions: compact grid of tappable chips */
+.suggestions.houses {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 4px;
+}
+.suggestions.houses[hidden] { display: none; }
+.suggestions.houses li { text-align: center; padding: 12px 6px; background: var(--bg); }
+.suggestions.houses li:hover, .suggestions.houses li[aria-selected="true"] { background: var(--accent); color: #111827; }
+.suggestions.houses li.empty { grid-column: 1 / -1; text-align: left; background: none; }
+.setup input:disabled { opacity: .55; }

@@ -38,9 +38,10 @@
       </div>
 
       <label for="house">Будинок</label>
-      <select id="house" disabled>
-        <option value="">Спочатку оберіть вулицю</option>
-      </select>
+      <div class="autocomplete">
+        <input id="house" type="text" autocomplete="off" placeholder="Спочатку оберіть вулицю" disabled enterkeyhint="done">
+        <ul id="house-list" class="suggestions houses" role="listbox" hidden></ul>
+      </div>
 
       <p id="setup-result" class="setup-result" hidden></p>
 

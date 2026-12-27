@@ -93,6 +93,58 @@ function normalizeText(s) {
   return String(s).toLowerCase().replace(/[’ʼ`´]/g, "'").replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// Номер будинку для порівняння: без регістру й пробілів, однакові тире, латинські літери → кириличні.
+const LATIN_TO_CYR = { a: 'а', b: 'б', v: 'в', g: 'г', d: 'д', e: 'е' };
+function normalizeHouse(s) {
+  return String(s).toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/[‐‑‒–—]/g, '-')
+    .replace(/[abvgde]/g, ch => LATIN_TO_CYR[ch]);
+}
+
+/**
+ * Текстове поле з випадаючими підказками.
+ * search(value) → масив рядків-підказок, або null, щоб сховати список.
+ */
+function attachAutocomplete({ input, list, search, onPick, emptyText }) {
+  let active = -1;
+  const close = () => { list.hidden = true; active = -1; };
+  const options = () => [...list.querySelectorAll('li[role="option"]')];
+
+  function render() {
+    const items = search(input.value);
+    list.replaceChildren();
+    active = -1;
+    if (!items) { list.hidden = true; return; }
+    for (const text of items) {
+      const li = el('li', { role: 'option' }, text);
+      li.addEventListener('mousedown', e => { e.preventDefault(); onPick(text); });
+      list.append(li);
+    }
+    if (!items.length) list.append(el('li', { class: 'empty' }, emptyText));
+    list.hidden = false;
+  }
+
+  input.addEventListener('input', render);
+  input.addEventListener('focus', render);
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  input.addEventListener('keydown', e => {
+    const items = options();
+    if (e.key === 'Escape') { close(); return; }
+    if (!items.length || list.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach((li, i) => li.setAttribute('aria-selected', String(i === active)));
+      items[active].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      onPick(items[Math.max(active, 0)].textContent);
+    }
+  });
+  return { close, render };
+}
+
 function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
 const partsFmt = new Intl.DateTimeFormat('en-CA', {
@@ -328,7 +380,8 @@ async function showSetup(opts = { mode: 'add' }) {
   const canCancel = places.length > 0 || !!shared;
   const streetInput = $('#street');
   const list = $('#street-list');
-  const houseSelect = $('#house');
+  const houseInput = $('#house');
+  const houseList = $('#house-list');
   const result = $('#setup-result');
   const nameInput = $('#place-name');
   const saveBtn = $('#save');
@@ -350,7 +403,7 @@ async function showSetup(opts = { mode: 'add' }) {
 
   // Назву можна змінити й без зміни адреси.
   nameInput.addEventListener('input', () => {
-    if (editing && !chosen) saveBtn.disabled = false;
+    if (editing && !editing.street && !chosen && !pickedStreet) saveBtn.disabled = false;
   });
 
   try {
@@ -370,13 +423,13 @@ async function showSetup(opts = { mode: 'add' }) {
     return;
   }
 
-  let activeIndex = -1;
+  let pickedStreet = null;
+  let houses = [];               // номери будинків обраної вулиці (відсортовані)
+  let houseByNorm = new Map();   // нормалізований номер → номер як у довіднику
 
-  function renderSuggestions() {
-    const q = normalizeText(streetInput.value);
-    list.replaceChildren();
-    activeIndex = -1;
-    if (q.length < 2) { list.hidden = true; return; }
+  function searchStreets(value) {
+    const q = normalizeText(value);
+    if (q.length < 2) return null;
     const tokens = q.split(' ').filter(Boolean);
     const found = [];
     directory._norm.forEach((norm, i) => { if (tokens.every(t => norm.includes(t))) found.push(i); });
@@ -386,39 +439,30 @@ async function showSetup(opts = { mode: 'add' }) {
       const sb = core(directory._norm[b]).startsWith(tokens[0]) ? 0 : 1;
       return sa - sb || directory._names[a].localeCompare(directory._names[b], 'uk');
     });
-    for (const i of found.slice(0, 40)) {
-      const li = el('li', { role: 'option' }, directory._names[i]);
-      li.addEventListener('mousedown', e => { e.preventDefault(); pickStreet(directory._names[i]); });
-      list.append(li);
+    return found.slice(0, 40).map(i => directory._names[i]);
+  }
+
+  function searchHouses(value) {
+    const q = normalizeHouse(value);
+    if (!q) return houses.slice(0, 600);
+    const starts = [];
+    const contains = [];
+    for (const h of houses) {
+      const n = normalizeHouse(h);
+      if (n.startsWith(q)) starts.push(h);
+      else if (n.includes(q)) contains.push(h);
     }
-    if (!found.length) list.append(el('li', { class: 'empty' }, 'Нічого не знайдено. Спробуйте іншу частину назви.'));
-    list.hidden = false;
+    return [...starts, ...contains].slice(0, 600);
   }
 
-  function pickStreet(name, focusHouse = true) {
-    streetInput.value = name;
-    list.hidden = true;
-    const houses = Object.keys(directory.streets[name] || {}).sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }));
-    houseSelect.replaceChildren(el('option', { value: '' }, houses.length ? 'Оберіть номер будинку' : 'Немає будинків'));
-    for (const h of houses) houseSelect.append(el('option', { value: h }, h));
-    houseSelect.disabled = !houses.length;
-    chosen = null;
-    result.hidden = true;
-    saveBtn.disabled = true;
-    if (houses.length && focusHouse) houseSelect.focus();
-  }
-
-  function pickHouse() {
-    const street = streetInput.value;
-    const house = houseSelect.value;
-    if (!house) { chosen = null; saveBtn.disabled = !editing; result.hidden = true; return; }
-    const raw = directory.streets[street]?.[house];
+  function showResult(house) {
+    const raw = directory.streets[pickedStreet]?.[house];
     const idx = Array.isArray(raw) ? raw : (raw === undefined || raw === null ? [] : [raw]);
     const groups = idx.map(i => directory.groups[i]).filter(Boolean);
     result.hidden = false;
     if (groups.length) {
       result.textContent = (groups.length > 1 ? 'Черги: ' : 'Черга: ') + groups.map(shortGroup).join(', ');
-      chosen = { street, house, groups };
+      chosen = { street: pickedStreet, house, groups };
       saveBtn.disabled = false;
     } else {
       result.textContent = 'Для цієї адреси черга не вказана. Оберіть її вручну нижче.';
@@ -428,28 +472,81 @@ async function showSetup(opts = { mode: 'add' }) {
     }
   }
 
-  streetInput.addEventListener('input', renderSuggestions);
-  streetInput.addEventListener('focus', renderSuggestions);
-  streetInput.addEventListener('blur', () => setTimeout(() => { list.hidden = true; }, 150));
-  streetInput.addEventListener('keydown', e => {
-    const items = [...list.querySelectorAll('li[role="option"]')];
-    if (!items.length) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      activeIndex = (activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-      items.forEach((li, i) => li.setAttribute('aria-selected', String(i === activeIndex)));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      pickStreet(items[Math.max(activeIndex, 0)].textContent);
+  function clearResult() {
+    chosen = null;
+    result.hidden = true;
+    // Зберегти без адреси можна лише назву «ручної» черги (адреса без вулиці), поки вулицю не почали змінювати.
+    saveBtn.disabled = !(editing && !editing.street && !pickedStreet);
+  }
+
+  function resetHouse(placeholder) {
+    houseInput.value = '';
+    houseInput.disabled = true;
+    houseInput.placeholder = placeholder;
+    houseList.hidden = true;
+    houses = [];
+    houseByNorm = new Map();
+    clearResult();
+  }
+
+  function pickStreet(name, focusHouse = true) {
+    streetInput.value = name;
+    pickedStreet = name;
+    streetAc.close();
+    houses = Object.keys(directory.streets[name] || {}).sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }));
+    houseByNorm = new Map(houses.map(h => [normalizeHouse(h), h]));
+    houseInput.value = '';
+    houseInput.disabled = !houses.length;
+    houseInput.placeholder = houses.length ? 'Номер будинку, наприклад 12' : 'Немає будинків';
+    clearResult();
+    if (houses.length && focusHouse) houseInput.focus();
+  }
+
+  function pickHouse(house) {
+    houseInput.value = house;
+    houseAc.close();
+    showResult(house);
+  }
+
+  const streetAc = attachAutocomplete({
+    input: streetInput,
+    list,
+    search: searchStreets,
+    onPick: name => pickStreet(name),
+    emptyText: 'Нічого не знайдено. Спробуйте іншу частину назви.',
+  });
+
+  const houseAc = attachAutocomplete({
+    input: houseInput,
+    list: houseList,
+    search: searchHouses,
+    onPick: pickHouse,
+    emptyText: 'Такого номера на цій вулиці немає. Перевірте номер або оберіть зі списку.',
+  });
+
+  // Якщо вулицю змінили вручну після вибору — номер будинку вже не актуальний.
+  streetInput.addEventListener('input', () => {
+    if (pickedStreet && streetInput.value !== pickedStreet) {
+      pickedStreet = null;
+      resetHouse('Спочатку оберіть вулицю');
     }
   });
-  houseSelect.addEventListener('change', pickHouse);
+
+  // Точний збіг номера обираємо одразу, без натискання на підказку.
+  houseInput.addEventListener('input', () => {
+    const match = houseByNorm.get(normalizeHouse(houseInput.value));
+    if (match) showResult(match);
+    else clearResult();
+  });
+  houseInput.addEventListener('blur', () => {
+    const match = houseByNorm.get(normalizeHouse(houseInput.value));
+    if (match) houseInput.value = match;
+  });
 
   // Редагування: підставити поточну адресу.
   if (editing?.street && directory.streets[editing.street]) {
     pickStreet(editing.street, false);
-    houseSelect.value = editing.house;
-    pickHouse();
+    if (houseByNorm.has(normalizeHouse(editing.house))) pickHouse(editing.house);
   }
   if (editing) saveBtn.disabled = false;
 
