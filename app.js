@@ -46,7 +46,6 @@ const ICONS = {
   none: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
 };
 
-const BACKUP_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>';
 
 const STATE_TEXT = {
   on: { icon: ICONS.on, title: 'Світло є' },
@@ -845,9 +844,38 @@ function showMain() {
     showMain();
   });
   $('#share').addEventListener('click', share);
+  $('#backup').addEventListener('click', backup);
+  setupMenu();
   renderMain();
   startCycle();
 }
+
+/** Меню «⋯» біля адреси: поділитися, змінити, резервна копія, видалити. */
+function closeMenu() {
+  const menu = $('#menu');
+  if (!menu || menu.hidden) return false;
+  menu.hidden = true;
+  $('#menu-btn').setAttribute('aria-expanded', 'false');
+  return true;
+}
+
+function setupMenu() {
+  const btn = $('#menu-btn');
+  const menu = $('#menu');
+  btn.addEventListener('click', () => {
+    if (closeMenu()) return;
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    menu.querySelector('.menu-item:not([hidden])')?.focus();
+  });
+  menu.addEventListener('click', e => { if (e.target.closest('.menu-item')) closeMenu(); });
+}
+
+// Один раз на всю сторінку: клік поза меню або Escape закривають його.
+document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) closeMenu(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && closeMenu()) $('#menu-btn')?.focus();
+});
 
 function renderPlaces(ctx) {
   const nav = $('#places');
@@ -866,18 +894,9 @@ function renderPlaces(ctx) {
     return b;
   });
   if (places.length < MAX_PLACES) {
-    const add = el('button', { class: 'place add', title: 'Додати адресу' }, '+ Додати адресу');
+    const add = el('button', { class: 'place add', title: 'Додати адресу', 'aria-label': 'Додати адресу' }, '+ Додати');
     add.addEventListener('click', () => showSetup({ mode: 'add' }));
     buttons.push(add);
-  }
-  if (places.length) {
-    const title = 'Резервна копія адрес: посилання, щоб відновити всі адреси, якщо дані браузера зітруться';
-    const bk = el('button', { class: 'place backup', id: 'backup', type: 'button', title, 'aria-label': title });
-    const icon = el('span', { class: 'place-icon' });
-    icon.innerHTML = BACKUP_ICON; // статична SVG-константа
-    bk.append(icon, el('span', { class: 'label' }, 'Резервна копія'));
-    bk.addEventListener('click', backup);
-    buttons.push(bk);
   }
   nav.replaceChildren(...buttons);
   nav.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -901,9 +920,10 @@ function renderMain() {
       : `Ви відкрили посилання на ${queue}.`;
   }
   const changeLabel = place.transient ? 'Обрати адресу' : 'Змінити адресу';
-  $('#change').title = changeLabel;
-  $('#change').setAttribute('aria-label', changeLabel);
+  $('#change-label').textContent = changeLabel;
   $('#remove').hidden = !!place.transient;
+  $('#backup').hidden = !places.length;
+  if (!places.length) { $('#backup-msg').hidden = true; $('#backup-fallback').hidden = true; }
   renderNotifyButton(place);
   renderAccess();
 
@@ -1009,12 +1029,25 @@ function renderNow(today, tomorrow, slot) {
 }
 
 function renderTimeline(container, day, nowMinutes) {
-  const cells = day.slots.map((s, i) => el('div', { class: 's ' + s, title: `${slotTime(i)}–${slotTime(i + 1)}` }));
+  const nowSlot = nowMinutes === null ? -1 : Math.floor(nowMinutes / 30);
+  const cells = day.slots.map((s, i) => el('div', {
+    class: 's ' + s + (i < nowSlot ? ' past' : ''), // минулі пів години — блідіші, щоб «зараз» було видно одразу
+    title: `${slotTime(i)}–${slotTime(i + 1)}`,
+  }));
   container.replaceChildren(...cells);
+  const wrap = container.parentElement;
+  wrap.querySelector('.now-marker')?.remove();
+  wrap.classList.toggle('has-now', nowMinutes !== null);
   if (nowMinutes !== null) {
-    const line = el('div', { class: 'nowline' });
-    line.style.left = `calc(${(nowMinutes / 1440) * 100}% - 1px)`;
-    container.append(line);
+    const pct = (nowMinutes / 1440) * 100;
+    const hhmm = String(Math.floor(nowMinutes / 60)).padStart(2, '0') + ':' + String(Math.floor(nowMinutes % 60)).padStart(2, '0');
+    const label = el('span', { class: 'now-time' }, 'зараз ' + hhmm);
+    // біля країв підпис не виходить за межі шкали
+    label.classList.add(pct < 12 ? 'edge-left' : pct > 88 ? 'edge-right' : 'center');
+    const marker = el('div', { class: 'now-marker', title: 'Зараз ' + hhmm });
+    marker.append(label, el('span', { class: 'now-line' }));
+    marker.style.left = pct + '%';
+    wrap.append(marker);
   }
   const scale = el('div', { class: 'timeline-scale' });
   for (const h of ['00', '06', '12', '18', '24']) scale.append(el('span', {}, h));
@@ -1065,8 +1098,9 @@ function shareText(place) {
  * На телефоні — системне меню «Поділитися»; на комп'ютері — копіювання в буфер;
  * якщо буфер недоступний — поле з посиланням для ручного копіювання. Підтвердження — рядком під заголовком.
  */
-async function shareOrCopy({ title, text, url, copiedMsg = 'Посилання скопійовано ✓', copiedSticky = false }) {
-  $('#share-fallback').hidden = true;
+async function shareOrCopy({ title, text, url, copiedMsg = 'Посилання скопійовано ✓', copiedSticky = false,
+  say = showNotifyMsg, fallback = '#share-fallback' }) {
+  $(fallback).hidden = true;
   if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
     try {
       await navigator.share({ title, text, url });
@@ -1078,14 +1112,14 @@ async function shareOrCopy({ title, text, url, copiedMsg = 'Посилання �
   }
   try {
     await navigator.clipboard.writeText(url);
-    showNotifyMsg(copiedMsg, copiedSticky);
+    say(copiedMsg, copiedSticky);
   } catch {
-    const box = $('#share-fallback');
+    const box = $(fallback);
     box.hidden = false;
     box.value = url;
     box.focus();
     box.select();
-    showNotifyMsg('Скопіюйте посилання з поля нижче.', true);
+    say('Скопіюйте посилання з поля нижче.', true);
   }
 }
 
@@ -1150,6 +1184,8 @@ async function backup() {
     url: backupUrl(),
     copiedMsg: 'Посилання резервної копії скопійовано ✓ Збережіть його в нотатках або надішліть собі — з ним можна відновити всі адреси.',
     copiedSticky: true,
+    say: text => { const msg = $('#backup-msg'); msg.textContent = text; msg.hidden = !text; },
+    fallback: '#backup-fallback',
   });
 }
 
