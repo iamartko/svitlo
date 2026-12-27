@@ -395,3 +395,40 @@ a { color: inherit; }
   margin: 4px auto 8px; padding: 10px 12px; border-radius: 12px; max-width: 420px;
   background: var(--card); border: 1px solid var(--border); color: var(--text);
 }
+
+/* ---------- setup / restore screen: one control height, one font size ---------- */
+:root { --control-h: 52px; --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
+.setup h1 { font-size: 24px; }
+.setup .hint { font-size: 16px; }
+.setup .hint.small { font-size: 14px; }
+.setup label { font-size: 16px; margin: 14px 0 6px; }
+.setup input, .setup select {
+  height: var(--control-h); padding: 0 14px; font-size: 17px; line-height: normal; border-radius: 12px;
+}
+.setup select {
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+  padding-right: 44px; background-image: var(--chevron); background-repeat: no-repeat;
+  background-position: right 14px center; background-size: 20px;
+}
+.setup .btn.primary, .setup .btn.cancel {
+  display: flex; align-items: center; justify-content: center;
+  height: var(--control-h); padding: 0 16px; font-size: 17px;
+}
+.setup .btn.primary { margin-top: 16px; }
+.setup .btn.cancel { margin-top: 8px; }
+.setup .setup-result { font-size: 17px; margin-top: 14px; }
+.setup .suggestions li { font-size: 17px; }
+/* "Знаю чергу": a chevron that turns down when the block is open (instead of the solid triangle) */
+.manual summary {
+  list-style: none; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px;
+}
+.manual summary::-webkit-details-marker { display: none; }
+.manual summary::before {
+  content: ''; width: 7px; height: 7px; flex: 0 0 auto;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg); transition: transform .15s ease;
+}
+.manual[open] summary::before { transform: rotate(45deg) translate(-2px, -2px); }
+.manual select { margin: 6px 0 0; }
+.manual .btn.primary { margin-top: 10px; }
+@media (prefers-reduced-motion: reduce) { .manual summary::before { transition: none; } }
