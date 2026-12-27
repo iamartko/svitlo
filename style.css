@@ -44,6 +44,9 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; touch-action: pan-x pan-y; } /* без масштабування щипком і подвійним тапом */
+/* Без системного підсвічування при натисканні (Android Chrome) — натомість легкий власний відгук. */
+html { -webkit-tap-highlight-color: transparent; }
+button:not(:disabled):active, summary:active, .foot a:active { opacity: .7; }
 body {
   margin: 0;
   background: var(--bg);
