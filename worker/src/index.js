@@ -23,6 +23,7 @@ export default {
     const routes = { '/sync': handleSync, '/code': handleCode };
     if (request.method === 'POST' && routes[url.pathname]) {
       if (!cors) return json({ error: 'origin not allowed' }, 403);
+      if (!(await allowedRate(request, env, url.pathname))) return json({ error: 'rate limit' }, 429, { ...cors, 'Retry-After': '60' });
       try {
         return json(await routes[url.pathname](request, env), 200, cors);
       } catch (err) {
@@ -40,6 +41,19 @@ export default {
 /* ---------- POST /sync ---------- */
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+
+/**
+ * Обмеження частоти з однієї IP-адреси (Cloudflare Rate Limiting, лічильник на кожну локацію Cloudflare):
+ * /code — щоб не підбирали коди, /sync — щоб не навантажували базу й не розсилали тестові сповіщення.
+ * Без прив'язки (тести) — не обмежуємо.
+ */
+async function allowedRate(request, env, path) {
+  const limiter = path === '/code' ? env.CODE_LIMITER : env.SYNC_LIMITER;
+  if (!limiter) return true;
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const { success } = await limiter.limit({ key: path + ':' + ip });
+  return success;
+}
 
 function corsHeaders(request, env) {
   const origin = request.headers.get('Origin');

@@ -56,4 +56,14 @@ res = await call({ subscription, places: [] }); // вимкнути можна �
 assert.equal(res.status, 200);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM watches').get().n, 0);
 assert.equal(pushes.length, 1); // без confirm — тестового сповіщення немає
+// Обмеження частоти: 11-та перевірка коду з тієї ж IP — 429.
+let used = 0;
+env.CODE_LIMITER = { limit: async ({ key }) => ({ success: key.startsWith('/code:1.2.3.4') && ++used <= 10 }) };
+const fromIp = () => worker.fetch(new Request('https://w.example/code', { method: 'POST',
+  headers: { Origin: 'https://iamartko.github.io', 'CF-Connecting-IP': '1.2.3.4' }, body: JSON.stringify({ code }) }), env);
+for (let i = 0; i < 10; i++) assert.equal((await fromIp()).status, 200);
+res = await fromIp();
+assert.equal(res.status, 429);
+assert.equal(res.headers.get('Retry-After'), '60');
+assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://iamartko.github.io');
 console.log('sync: OK');

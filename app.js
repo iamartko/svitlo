@@ -643,6 +643,7 @@ async function syncPush({ confirm, subscription } = {}) {
     dropAccess();
     throw Object.assign(new Error('access code rejected'), { handled: true });
   }
+  if (res.status === 429) throw Object.assign(new Error('rate limit'), { rateLimited: true });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   if (!watched.length) await sub.unsubscribe().catch(() => {});
   return res.json();
@@ -700,7 +701,9 @@ async function toggleNotify() {
     place.notify = false;
     savePlaces();
     renderNotifyButton(place);
-    showNotifyMsg('Не вдалося увімкнути сповіщення. Перевірте інтернет і спробуйте ще раз.', true);
+    showNotifyMsg(err.rateLimited
+      ? 'Забагато спроб. Зачекайте хвилину й спробуйте ще раз.'
+      : 'Не вдалося увімкнути сповіщення. Перевірте інтернет і спробуйте ще раз.', true);
     console.warn('push', err);
   } finally {
     btn.disabled = false;
@@ -767,6 +770,7 @@ function setupAccessForm() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
       });
       if (res.status === 403) { say('Код не підходить. Перевірте його й спробуйте ще раз.'); return; }
+      if (res.status === 429) { say('Забагато спроб. Зачекайте хвилину й спробуйте ще раз.'); return; }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       localStorage.setItem(LS_CODE, code);
       say('');
