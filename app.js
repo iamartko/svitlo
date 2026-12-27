@@ -16,8 +16,8 @@ const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
 const LS_SCHEDULE = 'svitlo.schedule';
 const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як у системі
-const REFETCH_MS = 10 * 60 * 1000;
-const TICK_MS = 60 * 1000;
+// Щохвилинна перевірка: запит із ревалідацією (304 без тіла, якщо дані не змінились; інакше ~7 КБ gzip).
+const REFRESH_MS = 60 * 1000;
 
 // Статус DTEK для години → два півгодинні слоти.
 const HOUR_TO_SLOTS = {
@@ -30,11 +30,20 @@ const HOUR_TO_SLOTS = {
   msecond: ['on', 'maybe'],
 };
 
+// Іконки-блискавки (SVG, однаково виглядають на всіх телефонах — на відміну від емодзі).
+const BOLT = 'M13 2 4 14h7l-1 8 9-12h-7l1-8z';
+const ICONS = {
+  on: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="#facc15" stroke="#14532d" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  off: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-linejoin="round"/><path d="M3.5 3.5l17 17" stroke="#1f2937" stroke-width="4.2" stroke-linecap="round"/><path d="M3.5 3.5l17 17" stroke="#f87171" stroke-width="2" stroke-linecap="round"/></svg>`,
+  maybe: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="#fbbf24" fill-opacity=".35" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="2.2 1.6"/></svg>`,
+  none: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
+};
+
 const STATE_TEXT = {
-  on: { icon: '💡', title: 'Світло є' },
-  off: { icon: '🕯️', title: 'Світла немає' },
-  maybe: { icon: '⚠️', title: 'Можливе відключення' },
-  none: { icon: '❔', title: 'Немає даних' },
+  on: { icon: ICONS.on, title: 'Світло є' },
+  off: { icon: ICONS.off, title: 'Світла немає' },
+  maybe: { icon: ICONS.maybe, title: 'Можливе відключення' },
+  none: { icon: ICONS.none, title: 'Немає даних' },
 };
 
 const app = document.getElementById('app');
@@ -44,7 +53,12 @@ let places = [];       // [{ id, name, street?, house?, groups: ['GPV2.1'] }]
 let activeId = null;
 let shared = null;     // тимчасова адреса з посилання ?g= (не збережена)
 const activeGroupByPlace = {};
-let tickTimer = null;
+let lastScheduleText = null; // щоб не розбирати JSON повторно, якщо дані не змінились
+let lastCheck = { at: 0, ok: true };
+let cycleTimer = null;
+let countdownTimer = null;
+let nextRefreshAt = 0;
+let refreshing = false;
 
 /* ---------- utils ---------- */
 
@@ -216,24 +230,32 @@ function clearSharedFromUrl() {
 
 /* ---------- schedule data ---------- */
 
+/** Повертає true, якщо свіжі дані отримано з мережі. */
 async function fetchSchedule() {
   try {
+    // no-cache = ревалідація: якщо файл не змінився, сервер відповідає 304 без тіла.
     const res = await fetch(SCHEDULE_URL, { cache: 'no-cache' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
-    const data = JSON.parse(text);
-    if (!data.fact && !data.preset) throw new Error('unexpected format');
-    try { localStorage.setItem(LS_SCHEDULE, text); } catch { /* quota — не критично */ }
-    schedule = data;
+    if (text !== lastScheduleText || !schedule) {
+      const data = JSON.parse(text);
+      if (!data.fact && !data.preset) throw new Error('unexpected format');
+      try { localStorage.setItem(LS_SCHEDULE, text); } catch { /* quota — не критично */ }
+      schedule = data;
+      lastScheduleText = text;
+    }
     schedule._offline = false;
+    return true;
   } catch (err) {
-    const cached = loadJson(LS_SCHEDULE);
-    if (cached) {
+    if (schedule) {
+      schedule._offline = true;
+    } else {
+      const cached = loadJson(LS_SCHEDULE);
+      if (!cached) throw err;
       schedule = cached;
       schedule._offline = true;
-    } else if (!schedule) {
-      throw err;
     }
+    return false;
   }
 }
 
@@ -297,7 +319,7 @@ function placeStateNow(place, ctx) {
  * @param {{ mode: 'add'|'edit', place?: object }} opts
  */
 async function showSetup(opts = { mode: 'add' }) {
-  stopTick();
+  stopCycle();
   app.replaceChildren(document.getElementById('tpl-setup').content.cloneNode(true));
   renderThemeSwitches();
 
@@ -486,7 +508,7 @@ function showMain() {
   });
   $('#share').addEventListener('click', share);
   renderMain();
-  startTick();
+  startCycle();
 }
 
 function renderPlaces(ctx) {
@@ -566,9 +588,8 @@ function renderMain() {
   renderPeriods($('#tomorrow-list'), tomorrow);
 
   const attention = schedule?.attention?.text;
-  const att = $('#attention');
-  att.hidden = !attention;
-  att.textContent = attention || '';
+  $('#attention').hidden = !attention;
+  $('#attention-text').textContent = attention || '';
 
   const parts = [];
   if (schedule?.fact?.update) parts.push('Графік ДТЕК оновлено: ' + schedule.fact.update + '.');
@@ -612,7 +633,9 @@ function renderNow(today, tomorrow, slot) {
   const at = i => (i >= 48 ? 'завтра о ' + slotTime(i - 48) : slotTime(i));
   const t = STATE_TEXT[state] || STATE_TEXT.none;
   box.className = 'card now ' + (state || 'unknown');
-  box.replaceChildren(el('div', { class: 'icon' }, t.icon), el('div', { class: 'state' }, t.title));
+  const icon = el('div', { class: 'icon' });
+  icon.innerHTML = t.icon; // статичні SVG-константи, не дані користувача
+  box.replaceChildren(icon, el('div', { class: 'state' }, t.title));
 
   if (state === 'none') {
     box.append(el('div', { class: 'next' }, 'Графік для цієї черги зараз не опубліковано.'));
@@ -687,31 +710,67 @@ async function share() {
 
 /* ---------- lifecycle ---------- */
 
-let lastFetch = 0;
+/*
+ * Цикл оновлення: поки сторінка відкрита й видима — раз на хвилину перевіряємо нові дані
+ * і перераховуємо «зараз». Коли вкладку згорнуто — нічого не робимо; при поверненні — одразу оновлюємо.
+ */
 
-function startTick() {
-  stopTick();
-  tickTimer = setInterval(async () => {
-    if (Date.now() - lastFetch > REFETCH_MS) await refresh();
-    renderMain();
-  }, TICK_MS);
+function startCycle() {
+  stopCycle();
+  if (document.hidden || !$('#now')) return;
+  nextRefreshAt = Date.now() + REFRESH_MS;
+  cycleTimer = setTimeout(runCycle, REFRESH_MS);
+  countdownTimer = setInterval(updateCountdown, 1000);
+  restartBar();
+  updateCountdown();
 }
 
-function stopTick() {
-  if (tickTimer) clearInterval(tickTimer);
-  tickTimer = null;
+function stopCycle() {
+  clearTimeout(cycleTimer);
+  clearInterval(countdownTimer);
+  cycleTimer = countdownTimer = null;
+}
+
+async function runCycle() {
+  stopCycle();
+  await refresh();
+  renderMain();
+  startCycle();
 }
 
 async function refresh() {
-  lastFetch = Date.now();
-  try { await fetchSchedule(); } catch { /* лишаємо попередні дані */ }
+  refreshing = true;
+  updateCountdown();
+  let ok = false;
+  try { ok = await fetchSchedule(); } catch { /* лишаємо попередні дані */ }
+  lastCheck = { at: Date.now(), ok };
+  refreshing = false;
 }
 
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && $('#now') && Date.now() - lastFetch > 60 * 1000) {
-    await refresh();
-    renderMain();
-  }
+function restartBar() {
+  const bar = $('#refresh-bar span');
+  if (!bar) return;
+  bar.style.animation = 'none';
+  void bar.offsetWidth; // перезапуск CSS-анімації
+  bar.style.animation = `refresh-fill ${REFRESH_MS}ms linear forwards`;
+}
+
+function updateCountdown() {
+  const text = $('#refresh-text');
+  if (!text) return;
+  if (refreshing) { text.textContent = 'Оновлюємо…'; return; }
+  const secs = Math.max(0, Math.ceil((nextRefreshAt - Date.now()) / 1000));
+  const p = kyivParts(new Date(lastCheck.at || Date.now()));
+  const at = String(p.hour).padStart(2, '0') + ':' + String(p.minute).padStart(2, '0');
+  text.textContent = lastCheck.ok
+    ? `Оновлено о ${at} · наступне через ${secs} с`
+    : `Немає зв’язку · наступна спроба через ${secs} с`;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!$('#now')) return;
+  if (document.hidden) stopCycle();
+  else runCycle();
 });
 
 async function init() {
@@ -733,8 +792,7 @@ async function init() {
   }
 
   try {
-    lastFetch = Date.now();
-    await fetchSchedule();
+    lastCheck = { at: Date.now(), ok: await fetchSchedule() };
   } catch {
     app.replaceChildren(el('p', { class: 'loading' }, 'Не вдалося завантажити графік. Перевірте інтернет і оновіть сторінку.'));
     return;

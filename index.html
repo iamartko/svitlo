@@ -93,14 +93,22 @@
     <nav id="group-tabs" class="tabs" hidden></nav>
 
     <section id="now" class="card now"></section>
+    <div class="refresh" aria-live="off">
+      <div id="refresh-bar" class="refresh-bar"><span></span></div>
+      <p id="refresh-text" class="refresh-text"></p>
+    </div>
 
-    <div id="attention" class="attention" hidden></div>
 
     <section class="card">
       <h2 id="today-title">Сьогодні</h2>
       <div id="today" class="timeline"></div>
       <ul id="today-list" class="periods"></ul>
     </section>
+
+    <aside id="attention" class="attention" hidden>
+      <span class="attention-label">📢 Повідомлення від ДТЕК</span>
+      <p id="attention-text"></p>
+    </aside>
 
     <section class="card">
       <h2 id="tomorrow-title">Завтра</h2>
