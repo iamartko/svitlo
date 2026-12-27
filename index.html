@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Світло — графік відключень</title>
+  <title>Світло — графік відключень у Києві</title>
   <meta name="description" content="Графік відключень світла у Києві для вашої адреси">
   <meta name="theme-color" content="#1f2937">
   <link rel="manifest" href="manifest.webmanifest">
@@ -29,6 +29,7 @@
     <section class="card setup">
       <h1 id="setup-title">Ваша адреса</h1>
       <p class="hint" id="setup-hint">Вкажіть адресу один раз — далі сторінка одразу показуватиме ваш графік.</p>
+      <p class="scope-note">📍 Лише для міста Києва (ДТЕК Київські електромережі). Адреси Київської області не підтримуються.</p>
 
       <label for="street">Вулиця</label>
       <div class="autocomplete">
@@ -123,6 +124,7 @@
     </div>
 
     <footer class="foot">
+      <p class="scope">📍 Графік відключень для міста Києва</p>
       <p id="updated"></p>
       <p>Джерело: <a href="https://www.dtek-kem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайт ДТЕК Київські електромережі</a>. Графік може змінюватися — у разі сумнівів перевіряйте на сайті.</p>
       <p><button id="share" class="btn link">Поділитися посиланням на цю адресу</button></p>
