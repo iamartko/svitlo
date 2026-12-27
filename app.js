@@ -11,6 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
+const SHARE_LABEL = 'Поділитися посиланням на цю адресу';
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -502,7 +503,7 @@ function showMain() {
       $('#shared-text').textContent = `Уже збережено ${MAX_PLACES} адрес. Видаліть одну, щоб додати нову.`;
       return;
     }
-    addOrUpdatePlace({ name: '', groups: shared.groups });
+    addOrUpdatePlace({ name: '', groups: shared.groups, ...(shared.street ? { street: shared.street, house: shared.house } : {}) });
     clearSharedFromUrl();
     showMain();
   });
@@ -548,8 +549,10 @@ function renderMain() {
 
   $('#shared-banner').hidden = !place.transient;
   if (place.transient) {
-    $('#shared-text').textContent = 'Ви відкрили посилання на ' + (place.groups.length > 1 ? 'черги ' : 'чергу ')
-      + place.groups.map(shortGroup).join(', ') + '.';
+    const queue = (place.groups.length > 1 ? 'черги ' : 'чергу ') + place.groups.map(shortGroup).join(', ');
+    $('#shared-text').textContent = place.street
+      ? `Ви відкрили посилання на адресу ${place.street}, ${place.house} (${queue}).`
+      : `Ви відкрили посилання на ${queue}.`;
   }
   const changeLabel = place.transient ? 'Обрати адресу' : 'Змінити адресу';
   $('#change').title = changeLabel;
@@ -691,20 +694,59 @@ function renderPeriods(list, day) {
   }
 }
 
+/** Посилання на адресу: черга(и) + вулиця/будинок (особиста назва адреси не передається). */
+function shareUrl(place) {
+  const params = new URLSearchParams({ g: place.groups.map(shortGroup).join(',') });
+  if (place.street && place.house) {
+    params.set('s', place.street);
+    params.set('h', place.house);
+  }
+  return location.origin + location.pathname + '?' + params.toString();
+}
+
+function shareText(place) {
+  const groups = place.groups.map(shortGroup).join(', ');
+  const queue = (place.groups.length > 1 ? 'черги ' : 'черга ') + groups;
+  return place.street
+    ? `Графік відключень світла: ${place.street}, ${place.house} (${queue})`
+    : `Графік відключень світла: ${queue}`;
+}
+
+let shareLabelTimer = null;
+
 async function share() {
   const place = currentPlace();
   if (!place) return;
-  const url = location.origin + location.pathname + '?g=' + place.groups.map(shortGroup).join(',');
+  const url = shareUrl(place);
   const btn = $('#share');
-  try {
-    if (navigator.share) {
-      await navigator.share({ title: 'Графік відключень', text: place.groups.map(groupLabel).join(', '), url });
+  const flash = msg => {
+    clearTimeout(shareLabelTimer);
+    btn.textContent = msg;
+    shareLabelTimer = setTimeout(() => { if (btn.isConnected) btn.textContent = SHARE_LABEL; }, 2500);
+  };
+
+  // Системне меню «Поділитися» — тільки на сенсорних пристроях (телефони/планшети).
+  // На комп'ютері просто копіюємо посилання.
+  if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
+    try {
+      await navigator.share({ title: 'Світло — графік відключень', text: shareText(place), url });
       return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return; // користувач закрив меню — нічого не робимо
+      // інша помилка — пробуємо скопіювати
     }
+  }
+  try {
     await navigator.clipboard.writeText(url);
-    btn.textContent = 'Посилання скопійовано';
+    flash('Посилання скопійовано ✓');
   } catch {
-    btn.textContent = url;
+    // Буфер обміну недоступний — показуємо посилання, щоб скопіювати вручну.
+    const box = $('#share-fallback');
+    box.hidden = false;
+    box.value = url;
+    box.focus();
+    box.select();
+    flash('Скопіюйте посилання нижче');
   }
 }
 
@@ -777,17 +819,22 @@ async function init() {
   applyTheme(currentTheme());
   loadPlaces();
 
-  const fromUrl = new URLSearchParams(location.search).get('g');
-  const urlGroups = (fromUrl || '').split(',').map(normalizeGroup).filter(Boolean);
+  const query = new URLSearchParams(location.search);
+  const urlGroups = (query.get('g') || '').split(',').map(normalizeGroup).filter(Boolean).slice(0, 4);
+  const urlStreet = (query.get('s') || '').trim().slice(0, 120);
+  const urlHouse = (query.get('h') || '').trim().slice(0, 40);
   if (urlGroups.length) {
-    const saved = places.find(p => !p.street && p.groups.join() === urlGroups.join())
-      || places.find(p => p.groups.join() === urlGroups.join());
+    const saved = urlStreet && urlHouse
+      ? places.find(p => p.street === urlStreet && p.house === urlHouse)
+      : (places.find(p => !p.street && p.groups.join() === urlGroups.join())
+        || places.find(p => p.groups.join() === urlGroups.join()));
     if (saved) {
       activeId = saved.id;
       savePlaces();
       history.replaceState(null, '', location.pathname);
     } else {
       shared = { id: 'shared', name: '', groups: urlGroups, transient: true };
+      if (urlStreet && urlHouse) Object.assign(shared, { street: urlStreet, house: urlHouse });
     }
   }
 

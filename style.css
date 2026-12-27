@@ -287,3 +287,8 @@ a { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .refresh-bar { display: none; }
 }
+
+.share-fallback {
+  width: 100%; font: inherit; font-size: 14px; padding: 10px 12px; margin: 4px 0 8px;
+  border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text);
+}
