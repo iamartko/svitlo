@@ -1,6 +1,6 @@
 // Офлайн-кеш оболонки сторінки. Дані графіка кешуються в localStorage (app.js).
-const CACHE = 'svitlo-v19';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png'];
+const CACHE = 'svitlo-v20';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -39,7 +39,7 @@ self.addEventListener('push', e => {
     tag: data.tag || 'svitlo',
     renotify: true,
     icon: 'icons/icon-192.png',
-    badge: 'icons/icon-192.png',
+    badge: 'icons/badge-96.png', // монохромна: Android малює її лише за прозорістю
     lang: 'uk',
     data: { url: data.url || './' },
   }));
