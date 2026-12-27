@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Світло — графік відключень</title>
+  <meta name="description" content="Графік відключень світла у Києві для вашої адреси">
+  <meta name="theme-color" content="#1f2937">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Світло">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app" aria-live="polite">
+    <p class="loading">Завантаження…</p>
+  </main>
+
+  <template id="tpl-setup">
+    <section class="card setup">
+      <h1>Ваша адреса</h1>
+      <p class="hint">Вкажіть адресу один раз — далі сторінка одразу показуватиме ваш графік.</p>
+
+      <label for="street">Вулиця</label>
+      <div class="autocomplete">
+        <input id="street" type="text" autocomplete="off" placeholder="Почніть вводити назву, наприклад «Хрещатик»" enterkeyhint="search">
+        <ul id="street-list" class="suggestions" role="listbox" hidden></ul>
+      </div>
+
+      <label for="house">Будинок</label>
+      <select id="house" disabled>
+        <option value="">Спочатку оберіть вулицю</option>
+      </select>
+
+      <p id="setup-result" class="setup-result" hidden></p>
+      <button id="save" class="btn primary" disabled>Показати мій графік</button>
+
+      <p class="hint small" id="data-date"></p>
+      <details class="manual">
+        <summary>Знаю свою чергу — обрати вручну</summary>
+        <select id="manual-group"></select>
+        <button id="save-manual" class="btn">Обрати</button>
+      </details>
+    </section>
+  </template>
+
+  <template id="tpl-main">
+    <header class="top">
+      <div>
+        <div class="group-name" id="group-name"></div>
+        <div class="address" id="address"></div>
+      </div>
+      <button id="change" class="btn link">Змінити</button>
+    </header>
+
+    <nav id="group-tabs" class="tabs" hidden></nav>
+
+    <section id="now" class="card now"></section>
+
+    <div id="attention" class="attention" hidden></div>
+
+    <section class="card">
+      <h2 id="today-title">Сьогодні</h2>
+      <div id="today" class="timeline"></div>
+      <ul id="today-list" class="periods"></ul>
+    </section>
+
+    <section class="card">
+      <h2 id="tomorrow-title">Завтра</h2>
+      <div id="tomorrow" class="timeline"></div>
+      <ul id="tomorrow-list" class="periods"></ul>
+    </section>
+
+    <div class="legend">
+      <span><i class="c-on"></i>світло є</span>
+      <span><i class="c-off"></i>світла немає</span>
+      <span><i class="c-maybe"></i>можливе відключення</span>
+    </div>
+
+    <footer class="foot">
+      <p id="updated"></p>
+      <p>Джерело: <a href="https://www.dtek-kem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайт ДТЕК Київські електромережі</a>. Графік може змінюватися — у разі сумнівів перевіряйте на сайті.</p>
+      <p><button id="share" class="btn link">Поділитися посиланням на цю чергу</button></p>
+    </footer>
+  </template>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
