@@ -393,6 +393,7 @@ function placeStateNow(place, ctx) {
  */
 async function showSetup(opts = { mode: 'add' }) {
   stopCycle();
+  nowLabelObserver?.disconnect(); // старі шкали зникають разом з екраном
   app.replaceChildren(document.getElementById('tpl-setup').content.cloneNode(true));
   renderThemeSwitches();
 
@@ -828,6 +829,7 @@ function setupAccessForm() {
 function showMain() {
   const place = currentPlace();
   if (!place) { showSetup({ mode: 'add' }); return; }
+  nowLabelObserver?.disconnect(); // старі шкали зникають разом з екраном
   app.replaceChildren(document.getElementById('tpl-main').content.cloneNode(true));
   renderThemeSwitches();
 
@@ -959,11 +961,11 @@ function renderMain() {
 
   $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(ctx.now.ymd), kindBadge(today.kind));
   renderTimeline($('#today'), today, ctx.nowMinutes);
-  renderPeriods($('#today-list'), today);
+  renderPeriods($('#today-list'), today, Math.floor(ctx.nowMinutes / 30));
 
   $('#tomorrow-title').replaceChildren('Завтра, ' + formatDayTitle(ctx.tomorrowYmd), kindBadge(tomorrow.kind));
   renderTimeline($('#tomorrow'), tomorrow, null);
-  renderPeriods($('#tomorrow-list'), tomorrow);
+  renderPeriods($('#tomorrow-list'), tomorrow, null);
 
   const attention = schedule?.attention?.text;
   $('#attention').hidden = !attention;
@@ -1035,6 +1037,21 @@ function renderNow(today, tomorrow, slot) {
   if (today.kind === 'plan') box.append(el('div', { class: 'next' }, 'За плановим графіком — фактичний ще не опубліковано.'));
 }
 
+/** Підпис «зараз HH:MM» — серединою точно над рискою; упирається в край шкали, лише коли його торкається. */
+function positionNowLabel(wrap) {
+  const label = wrap.querySelector('.now-time');
+  if (!label) return;
+  const width = wrap.clientWidth;
+  const w = label.offsetWidth;
+  const x = (Number(wrap.dataset.nowPct) / 100) * width;
+  label.style.left = Math.round(Math.min(Math.max(x - w / 2, 0), Math.max(width - w, 0))) + 'px';
+}
+// Перераховуємо при будь-якій зміні ширини шкали: поворот телефона, розмір вікна, зміна макета.
+const nowLabelObserver = 'ResizeObserver' in window
+  ? new ResizeObserver(entries => entries.forEach(e => positionNowLabel(e.target)))
+  : null;
+if (!nowLabelObserver) window.addEventListener('resize', () => document.querySelectorAll('.timeline-wrap.has-now').forEach(positionNowLabel));
+
 function renderTimeline(container, day, nowMinutes) {
   const nowSlot = nowMinutes === null ? -1 : Math.floor(nowMinutes / 30);
   const cells = day.slots.map((s, i) => el('div', {
@@ -1044,17 +1061,19 @@ function renderTimeline(container, day, nowMinutes) {
   container.replaceChildren(...cells);
   const wrap = container.parentElement;
   wrap.querySelector('.now-marker')?.remove();
+  wrap.querySelector('.now-time')?.remove();
   wrap.classList.toggle('has-now', nowMinutes !== null);
   if (nowMinutes !== null) {
     const pct = (nowMinutes / 1440) * 100;
     const hhmm = String(Math.floor(nowMinutes / 60)).padStart(2, '0') + ':' + String(Math.floor(nowMinutes % 60)).padStart(2, '0');
-    const label = el('span', { class: 'now-time' }, 'зараз ' + hhmm);
-    // біля країв підпис не виходить за межі шкали
-    label.classList.add(pct < 12 ? 'edge-left' : pct > 88 ? 'edge-right' : 'center');
     const marker = el('div', { class: 'now-marker', title: 'Зараз ' + hhmm });
-    marker.append(label, el('span', { class: 'now-line' }));
+    marker.append(el('span', { class: 'now-line' }));
     marker.style.left = pct + '%';
-    wrap.append(marker);
+    const label = el('span', { class: 'now-time' }, 'зараз ' + hhmm);
+    wrap.dataset.nowPct = String(pct);
+    wrap.append(marker, label);
+    positionNowLabel(wrap);
+    nowLabelObserver?.observe(wrap); // повторний observe того самого елемента нічого не дублює
   }
   const scale = el('div', { class: 'timeline-scale' });
   for (const h of ['00', '06', '12', '18', '24']) scale.append(el('span', {}, h));
@@ -1062,23 +1081,27 @@ function renderTimeline(container, day, nowMinutes) {
   else container.after(scale);
 }
 
-function renderPeriods(list, day) {
+const PERIOD_LABEL = { on: 'світло є', off: 'світла немає', maybe: 'можливе відключення', none: 'графік не опубліковано' };
+
+/** Увесь день по порядку: і «світло є», і «світла немає». Поточний інтервал виділено, минулі — блідіші. */
+function renderPeriods(list, day, nowSlot) {
   list.replaceChildren();
   if (day.kind === 'none') {
     list.append(el('li', { class: 'empty' }, 'Графік ще не опубліковано.'));
     return;
   }
-  const periods = toPeriods(day.slots).filter(p => p.state === 'off' || p.state === 'maybe');
-  if (!periods.length) {
+  const periods = toPeriods(day.slots);
+  if (!periods.some(p => p.state === 'off' || p.state === 'maybe')) {
     list.append(el('li', { class: 'empty' }, 'Відключень не заплановано 🎉'));
     return;
   }
   for (const p of periods) {
-    const li = el('li', { class: p.state });
-    li.append(
-      el('span', { class: 't' }, `${slotTime(p.from)} – ${slotTime(p.to)}`),
-      el('span', { class: 'label' }, p.state === 'off' ? 'світла немає' : 'можливе відключення'),
-    );
+    const current = nowSlot !== null && nowSlot >= p.from && nowSlot < p.to;
+    const past = nowSlot !== null && p.to <= nowSlot;
+    const li = el('li', { class: p.state + (current ? ' current' : '') + (past ? ' past' : '') });
+    const label = el('span', { class: 'label' }, PERIOD_LABEL[p.state] || '');
+    if (current) label.append(el('span', { class: 'now-tag' }, 'зараз'));
+    li.append(el('span', { class: 'dot ' + p.state }), el('span', { class: 't' }, `${slotTime(p.from)} – ${slotTime(p.to)}`), label);
     list.append(li);
   }
 }
@@ -1198,6 +1221,7 @@ async function backup() {
 
 function showRestore(list) {
   stopCycle();
+  nowLabelObserver?.disconnect(); // старі шкали зникають разом з екраном
   app.replaceChildren(document.getElementById('tpl-restore').content.cloneNode(true));
   renderThemeSwitches();
   const ul = $('#restore-list');

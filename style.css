@@ -174,23 +174,31 @@ a { color: inherit; }
 .timeline-wrap.has-now { padding-top: 26px; }
 .now-marker { position: absolute; top: 0; width: 0; pointer-events: none; z-index: 2; }
 .now-time {
-  position: absolute; top: 0; white-space: nowrap;
+  position: absolute; top: 0; z-index: 2; pointer-events: none; white-space: nowrap;
   font-size: 13px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
   padding: 4px 8px; border-radius: 999px;
   background: var(--text); color: var(--card);
 }
-.now-time.center { left: 0; transform: translateX(-50%); }
-.now-time.edge-left { left: -6px; }
-.now-time.edge-right { right: -6px; }
 .now-line {
   position: absolute; top: 22px; left: -2px; width: 4px; height: 42px;
   border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2.5px var(--card);
 }
 .timeline-scale { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 4px; }
 .periods { list-style: none; padding: 0; margin: 10px 0 0; }
-.periods li { padding: 6px 0; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 12px; font-size: 17px; }
+.periods li { padding: 5px 0; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; font-size: 16px; }
+.periods .label { margin-left: auto; text-align: right; }
+.periods .dot.on { background: var(--on); }
+.periods .dot.off { background: var(--off); }
+.periods .dot.maybe { background: var(--maybe); }
+.periods .dot.none { background: var(--border); }
+.periods li.past { opacity: .45; }
+.periods li.current .t, .periods li.current .label { font-weight: 800; }
+.periods .now-tag {
+  display: inline-block; margin-left: 8px; padding: 3px 8px; border-radius: 999px; vertical-align: 1px;
+  font-size: 13px; font-weight: 700; line-height: 1; background: var(--text); color: var(--card);
+}
 .periods li:first-child { border-top: 0; }
-.periods .t { font-weight: 700; font-variant-numeric: tabular-nums; }
+.periods .t { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .periods .off .label { color: inherit; }
 .periods .maybe .label { color: #b45309; }
 .empty { color: var(--muted); margin: 0; }
