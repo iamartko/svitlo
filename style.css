@@ -217,7 +217,7 @@ a { color: inherit; }
 .dot.maybe { background: var(--maybe); }
 .place[aria-current="true"] .dot { box-shadow: 0 0 0 2px var(--card); }
 
-.actions { display: flex; flex-direction: column; align-items: flex-end; }
+.actions { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; }
 .btn.small { padding: 8px 14px; font-size: 16px; }
 .btn.danger { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700; }
 .btn.cancel { width: 100%; margin-top: 10px; padding: 14px; font-size: 18px; }
@@ -253,3 +253,20 @@ a { color: inherit; }
 }
 .theme-switch button[aria-pressed="true"] { background: var(--text); color: var(--card); font-weight: 700; }
 .theme-row { text-align: center; }
+
+/* icon buttons (edit / delete) */
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+.icon-btn:hover, .icon-btn:focus-visible { color: var(--text); border-color: var(--muted); }
+.icon-btn.danger:hover, .icon-btn.danger:focus-visible { color: #dc2626; border-color: #dc2626; }

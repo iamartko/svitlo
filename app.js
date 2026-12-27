@@ -529,7 +529,9 @@ function renderMain() {
     $('#shared-text').textContent = 'Ви відкрили посилання на ' + (place.groups.length > 1 ? 'черги ' : 'чергу ')
       + place.groups.map(shortGroup).join(', ') + '.';
   }
-  $('#change').textContent = place.transient ? 'Обрати адресу' : 'Змінити';
+  const changeLabel = place.transient ? 'Обрати адресу' : 'Змінити адресу';
+  $('#change').title = changeLabel;
+  $('#change').setAttribute('aria-label', changeLabel);
   $('#remove').hidden = !!place.transient;
 
   $('#group-name').textContent = place.name || (place.groups.length > 1
