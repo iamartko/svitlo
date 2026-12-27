@@ -61,6 +61,19 @@
     <div class="theme-row"><div class="theme-switch" role="group" aria-label="Тема оформлення"></div></div>
   </template>
 
+  <template id="tpl-restore">
+    <section class="card setup restore">
+      <h1>Відновлення адрес</h1>
+      <p class="hint">Це посилання — резервна копія адрес. Додати їх на цьому пристрої?</p>
+      <ul id="restore-list" class="restore-list"></ul>
+      <p id="restore-note" class="hint small" hidden>Усі ці адреси вже збережено на цьому пристрої.</p>
+      <button id="restore-yes" class="btn primary">Відновити адреси</button>
+      <button id="restore-no" class="btn cancel">Не зараз</button>
+      <p class="hint small">Сповіщення (дзвіночок) потрібно буде увімкнути заново.</p>
+    </section>
+    <div class="theme-row"><div class="theme-switch" role="group" aria-label="Тема оформлення"></div></div>
+  </template>
+
   <template id="tpl-main">
     <nav id="places" class="places" aria-label="Мої адреси"></nav>
 
@@ -75,6 +88,9 @@
         <div class="address" id="address"></div>
       </div>
       <div class="actions">
+        <button id="share" class="icon-btn" type="button" title="Поділитися посиланням на цю адресу" aria-label="Поділитися посиланням на цю адресу">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4"/><path d="M15.4 6.5l-6.8 4"/></svg>
+        </button>
         <button id="notify" class="icon-btn" type="button" aria-pressed="false" title="Сповіщати за 30 хв до вимкнення і появи світла" aria-label="Сповіщати за 30 хв до вимкнення і появи світла" hidden>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="bell" d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
         </button>
@@ -88,6 +104,7 @@
     </header>
 
     <p id="notify-msg" class="notify-msg" role="status" hidden></p>
+    <input id="share-fallback" class="share-fallback" type="text" readonly hidden aria-label="Посилання для копіювання">
 
     <div id="confirm" class="confirm" hidden>
       <span id="confirm-text"></span>
@@ -133,8 +150,6 @@
       <p class="scope">📍 Графік відключень для міста Києва</p>
       <p id="updated"></p>
       <p>Джерело: <a href="https://www.dtek-kem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайт ДТЕК Київські електромережі</a>. Графік може змінюватися — у разі сумнівів перевіряйте на сайті.</p>
-      <p><button id="share" class="btn link">Поділитися посиланням на цю адресу</button></p>
-      <input id="share-fallback" class="share-fallback" type="text" readonly hidden aria-label="Посилання для копіювання">
       <div id="access" class="access" hidden>
         <button id="access-open" class="btn link" type="button" aria-expanded="false">Маю код доступу</button>
         <form id="access-form" class="access-form" hidden>

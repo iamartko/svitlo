@@ -189,13 +189,11 @@ a { color: inherit; }
 /* multiple places */
 .places {
   display: flex;
+  flex-wrap: wrap;   /* усі адреси й кнопки видно одразу, без прокручування вбік */
   gap: 8px;
-  overflow-x: auto;
-  padding: 2px 2px 10px;
-  margin: 0 -2px 4px;
-  scrollbar-width: none;
+  padding: 2px 0 10px;
+  margin: 0 0 4px;
 }
-.places::-webkit-scrollbar { display: none; }
 .place {
   flex: 0 0 auto;
   display: inline-flex;
@@ -329,3 +327,27 @@ a { color: inherit; }
   border: 1px solid var(--border); background: var(--card); color: var(--text); text-transform: uppercase;
 }
 .access-msg { margin: 4px 0; }
+
+/* backup / restore */
+/* backup pill in the places row */
+.place.backup { color: var(--muted); }
+.place-icon { display: inline-flex; }
+.place-icon svg { display: block; }
+.restore-list { list-style: none; padding: 0; margin: 16px 0 4px; }
+.restore-list li {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 8px;
+}
+.restore-list li span { color: var(--muted); font-size: 15px; }
+.restore-list li em { font-style: normal; font-size: 14px; color: var(--muted); }
+.restore-list li.exists, .restore-list li.full { opacity: .6; }
+
+/* header actions: 4 icon buttons — keep the title readable on narrow phones */
+@media (max-width: 380px) {
+  .actions { gap: 4px; }
+  .icon-btn { width: 40px; height: 40px; }
+}
+
+/* header: on narrow phones the icon buttons move under the title instead of squeezing it */
+.top { flex-wrap: wrap; }
+.top > div:first-child { flex: 1 1 220px; min-width: 0; }

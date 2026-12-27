@@ -11,12 +11,12 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const SHARE_LABEL = 'Поділитися посиланням на цю адресу';
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
 const LS_SCHEDULE = 'svitlo.schedule';
 const LS_CODE = 'svitlo.accessCode'; // код доступу до сповіщень (видається вручну)
+const LS_PUSH_PENDING = 'svitlo.pushPending'; // '1' — останню синхронізацію сповіщень із сервером не вдалося завершити
 const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як у системі
 // Щохвилинна перевірка: запит із ревалідацією (304 без тіла, якщо дані не змінились; інакше ~7 КБ gzip).
 const REFRESH_MS = 60 * 1000;
@@ -45,6 +45,8 @@ const ICONS = {
   maybe: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="#fbbf24" fill-opacity=".35" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="2.2 1.6"/></svg>`,
   none: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
 };
+
+const BACKUP_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>';
 
 const STATE_TEXT = {
   on: { icon: ICONS.on, title: 'Світло є' },
@@ -607,6 +609,8 @@ function dropAccess() {
   localStorage.removeItem(LS_CODE);
   places.forEach(p => { delete p.notify; });
   savePlaces();
+  localStorage.setItem(LS_PUSH_PENDING, '1'); // прибрати записи пристрою на сервері (без коду це дозволено)
+  setTimeout(flushPendingPush, 0);
   renderMain();
   showNotifyMsg('Код доступу до сповіщень більше не дійсний.', true);
 }
@@ -631,23 +635,49 @@ async function pushRegistration() {
 
 /** Надсилає серверу поточний список адрес зі сповіщеннями для цього пристрою. */
 async function syncPush({ confirm, subscription } = {}) {
-  const sub = subscription || await (await pushRegistration()).pushManager.getSubscription();
-  if (!sub) return null;
-  const watched = places.filter(p => p.notify).map(p => ({ id: p.id, label: notifyLabel(p), groups: p.groups }));
-  const res = await fetch(pushApi('/sync'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscription: sub.toJSON(), places: watched, confirm, code: accessCode() }),
-  });
-  if (res.status === 403) {
-    dropAccess();
-    throw Object.assign(new Error('access code rejected'), { handled: true });
+  try {
+    const sub = subscription || await (await pushRegistration()).pushManager.getSubscription();
+    if (!sub) { localStorage.removeItem(LS_PUSH_PENDING); return null; } // підписки немає — на сервері нема що оновлювати
+    const watched = places.filter(p => p.notify).map(p => ({ id: p.id, label: notifyLabel(p), groups: p.groups }));
+    const res = await fetch(pushApi('/sync'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: sub.toJSON(), places: watched, confirm, code: accessCode() }),
+    });
+    if (res.status === 403) {
+      dropAccess();
+      throw Object.assign(new Error('access code rejected'), { handled: true });
+    }
+    if (res.status === 429) throw Object.assign(new Error('rate limit'), { rateLimited: true });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    localStorage.removeItem(LS_PUSH_PENDING);
+    if (!watched.length) await sub.unsubscribe().catch(() => {});
+    return res.json();
+  } catch (err) {
+    // Сервер міг лишитися зі старим списком (напр. видалена адреса й далі отримує сповіщення) — повторимо пізніше.
+    if (!err.handled) localStorage.setItem(LS_PUSH_PENDING, '1');
+    throw err;
   }
-  if (res.status === 429) throw Object.assign(new Error('rate limit'), { rateLimited: true });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  if (!watched.length) await sub.unsubscribe().catch(() => {});
-  return res.json();
 }
+
+/**
+ * Повторює невдалу синхронізацію (на старті, щохвилини, коли з'явився інтернет) —
+ * навіть якщо адрес зі сповіщеннями вже не лишилось: тоді сервер видалить записи цього пристрою.
+ */
+let flushingPush = false;
+async function flushPendingPush() {
+  if (flushingPush || !localStorage.getItem(LS_PUSH_PENDING) || !pushSupported()) return;
+  flushingPush = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (!sub) { localStorage.removeItem(LS_PUSH_PENDING); return; }
+    await syncPush({ subscription: sub });
+  } catch { /* лишаємо позначку — спробуємо ще */ } finally {
+    flushingPush = false;
+  }
+}
+window.addEventListener('online', () => { flushPendingPush(); });
 
 function syncPushQuietly() {
   if (pushSupported()) syncPush().catch(() => {});
@@ -674,6 +704,7 @@ async function toggleNotify() {
   }
   const btn = $('#notify');
   btn.disabled = true;
+  const turningOff = Boolean(place.notify);
   try {
     if (place.notify) {
       place.notify = false;
@@ -701,9 +732,11 @@ async function toggleNotify() {
     place.notify = false;
     savePlaces();
     renderNotifyButton(place);
-    showNotifyMsg(err.rateLimited
-      ? 'Забагато спроб. Зачекайте хвилину й спробуйте ще раз.'
-      : 'Не вдалося увімкнути сповіщення. Перевірте інтернет і спробуйте ще раз.', true);
+    showNotifyMsg(turningOff
+      ? 'Сповіщення вимкнено на цьому пристрої. Сервер оновимо автоматично, щойно буде зв’язок.'
+      : err.rateLimited
+        ? 'Забагато спроб. Зачекайте хвилину й спробуйте ще раз.'
+        : 'Не вдалося увімкнути сповіщення. Перевірте інтернет і спробуйте ще раз.', true);
     console.warn('push', err);
   } finally {
     btn.disabled = false;
@@ -723,6 +756,7 @@ function renderNotifyButton(place) {
 
 /** На старті: якщо дозвіл забрали — знімаємо позначки; інакше оновлюємо підписку на сервері. */
 async function checkPushOnStart() {
+  await flushPendingPush();
   if (!places.some(p => p.notify)) return;
   if (!accessCode()) {
     places.forEach(p => { delete p.notify; });
@@ -835,6 +869,15 @@ function renderPlaces(ctx) {
     const add = el('button', { class: 'place add', title: 'Додати адресу' }, '+ Додати адресу');
     add.addEventListener('click', () => showSetup({ mode: 'add' }));
     buttons.push(add);
+  }
+  if (places.length) {
+    const title = 'Резервна копія адрес: посилання, щоб відновити всі адреси, якщо дані браузера зітруться';
+    const bk = el('button', { class: 'place backup', id: 'backup', type: 'button', title, 'aria-label': title });
+    const icon = el('span', { class: 'place-icon' });
+    icon.innerHTML = BACKUP_ICON; // статична SVG-константа
+    bk.append(icon, el('span', { class: 'label' }, 'Резервна копія'));
+    bk.addEventListener('click', backup);
+    buttons.push(bk);
   }
   nav.replaceChildren(...buttons);
   nav.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1018,24 +1061,15 @@ function shareText(place) {
     : `Графік відключень світла: ${queue}`;
 }
 
-let shareLabelTimer = null;
-
-async function share() {
-  const place = currentPlace();
-  if (!place) return;
-  const url = shareUrl(place);
-  const btn = $('#share');
-  const flash = msg => {
-    clearTimeout(shareLabelTimer);
-    btn.textContent = msg;
-    shareLabelTimer = setTimeout(() => { if (btn.isConnected) btn.textContent = SHARE_LABEL; }, 2500);
-  };
-
-  // Системне меню «Поділитися» — тільки на сенсорних пристроях (телефони/планшети).
-  // На комп'ютері просто копіюємо посилання.
+/**
+ * На телефоні — системне меню «Поділитися»; на комп'ютері — копіювання в буфер;
+ * якщо буфер недоступний — поле з посиланням для ручного копіювання. Підтвердження — рядком під заголовком.
+ */
+async function shareOrCopy({ title, text, url, copiedMsg = 'Посилання скопійовано ✓', copiedSticky = false }) {
+  $('#share-fallback').hidden = true;
   if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
     try {
-      await navigator.share({ title: 'Світло — графік відключень', text: shareText(place), url });
+      await navigator.share({ title, text, url });
       return;
     } catch (err) {
       if (err && err.name === 'AbortError') return; // користувач закрив меню — нічого не робимо
@@ -1044,16 +1078,129 @@ async function share() {
   }
   try {
     await navigator.clipboard.writeText(url);
-    flash('Посилання скопійовано ✓');
+    showNotifyMsg(copiedMsg, copiedSticky);
   } catch {
-    // Буфер обміну недоступний — показуємо посилання, щоб скопіювати вручну.
     const box = $('#share-fallback');
     box.hidden = false;
     box.value = url;
     box.focus();
     box.select();
-    flash('Скопіюйте посилання нижче');
+    showNotifyMsg('Скопіюйте посилання з поля нижче.', true);
   }
+}
+
+async function share() {
+  const place = currentPlace();
+  if (!place) return;
+  await shareOrCopy({ title: 'Світло — графік відключень', text: shareText(place), url: shareUrl(place) });
+}
+
+/* ---------- backup / restore ---------- */
+
+function b64uEncodeText(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  bytes.forEach(b => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64uDecodeText(s) {
+  return new TextDecoder().decode(b64uToBytes(s));
+}
+
+/** Посилання з усіма збереженими адресами (назва, вулиця, будинок, черги). Сповіщення й код не входять. */
+function backupUrl() {
+  const data = { v: 1, p: places.map(p => ({
+    ...(p.name ? { n: p.name } : {}),
+    ...(p.street ? { s: p.street, h: p.house } : {}),
+    g: p.groups.map(shortGroup),
+  })) };
+  return location.origin + location.pathname + '?backup=' + b64uEncodeText(JSON.stringify(data));
+}
+
+/** Розбирає ?backup=…; повертає масив адрес або null, якщо посилання пошкоджене. */
+function parseBackup(raw) {
+  try {
+    const data = JSON.parse(b64uDecodeText(raw));
+    if (!data || !Array.isArray(data.p)) return null;
+    const list = data.p.slice(0, MAX_PLACES).map(e => {
+      const groups = (Array.isArray(e.g) ? e.g : []).map(normalizeGroup).filter(Boolean).slice(0, 4);
+      if (!groups.length) return null;
+      const entry = { name: String(e.n || '').trim().slice(0, 24), groups };
+      const street = String(e.s || '').trim().slice(0, 120);
+      const house = String(e.h || '').trim().slice(0, 40);
+      if (street && house) Object.assign(entry, { street, house });
+      return entry;
+    }).filter(Boolean);
+    return list.length ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+function samePlace(a, b) {
+  return a.street ? (a.street === b.street && a.house === b.house) : (!b.street && a.groups.join() === b.groups.join());
+}
+
+async function backup() {
+  if (!places.length) return;
+  await shareOrCopy({
+    title: 'Світло — резервна копія адрес',
+    text: `Резервна копія адрес для «Світло» (${places.length}). Відкрийте посилання, щоб відновити адреси на будь-якому телефоні.`,
+    url: backupUrl(),
+    copiedMsg: 'Посилання резервної копії скопійовано ✓ Збережіть його в нотатках або надішліть собі — з ним можна відновити всі адреси.',
+    copiedSticky: true,
+  });
+}
+
+function showRestore(list) {
+  stopCycle();
+  app.replaceChildren(document.getElementById('tpl-restore').content.cloneNode(true));
+  renderThemeSwitches();
+  const ul = $('#restore-list');
+  let free = MAX_PLACES - places.length;
+  const plan = list.map(entry => {
+    const existing = places.find(p => samePlace(entry, p));
+    const action = existing ? 'exists' : (free-- > 0 ? 'add' : 'full');
+    return { entry, existing, action };
+  });
+  for (const { entry, action } of plan) {
+    const li = el('li', { class: action });
+    const title = entry.name || (entry.street ? `${streetShort(entry.street)}, ${entry.house}` : entry.groups.map(groupLabel).join(', '));
+    const sub = [entry.street ? `${entry.street}, ${entry.house}` : '', entry.groups.map(groupLabel).join(', ')].filter(Boolean).join(' · ');
+    li.append(el('strong', {}, title), el('span', {}, sub));
+    if (action === 'exists') li.append(el('em', {}, 'вже є'));
+    if (action === 'full') li.append(el('em', {}, `не поміститься — максимум ${MAX_PLACES} адрес`));
+    ul.append(li);
+  }
+  const toAdd = plan.filter(x => x.action === 'add' || (x.action === 'exists' && x.entry.name && !x.existing.name));
+  const yes = $('#restore-yes');
+  yes.disabled = !toAdd.length;
+  if (!toAdd.length) $('#restore-note').hidden = false;
+
+  const finish = () => {
+    if (location.search) history.replaceState(null, '', location.pathname);
+    showMain();
+  };
+  $('#restore-no').addEventListener('click', finish);
+  yes.addEventListener('click', () => {
+    let added = 0;
+    let firstId = null;
+    for (const { entry, existing, action } of plan) {
+      if (action === 'add') {
+        const id = newId();
+        places.push({ ...entry, id });
+        firstId = firstId || id;
+        added++;
+      } else if (action === 'exists' && entry.name && !existing.name) {
+        existing.name = entry.name;
+      }
+    }
+    if (firstId) activeId = firstId;
+    savePlaces();
+    finish();
+    showNotifyMsg(added ? `Відновлено адрес: ${added}.` : 'Назви адрес оновлено.');
+  });
 }
 
 /* ---------- lifecycle ---------- */
@@ -1081,6 +1228,7 @@ function stopCycle() {
 
 async function runCycle() {
   stopCycle();
+  flushPendingPush();
   await refresh();
   renderMain();
   startCycle();
@@ -1126,6 +1274,8 @@ async function init() {
   loadPlaces();
 
   const query = new URLSearchParams(location.search);
+  const restoreList = query.has('backup') ? parseBackup(query.get('backup')) : null;
+  if (query.has('backup') && !restoreList) history.replaceState(null, '', location.pathname); // пошкоджене посилання
   const fromNotification = query.get('p');
   if (fromNotification && places.some(p => p.id === fromNotification)) {
     activeId = fromNotification;
@@ -1157,7 +1307,8 @@ async function init() {
     return;
   }
 
-  showMain();
+  if (restoreList) showRestore(restoreList);
+  else showMain();
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
