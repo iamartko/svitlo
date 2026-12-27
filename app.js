@@ -170,7 +170,8 @@ function formatDayTitle(ymd) {
 }
 
 function slotTime(index) {
-  const minutes = index * 30;
+  // Кінець доби (слот 48) показуємо як 00:00, а не 24:00.
+  const minutes = (index * 30) % (24 * 60);
   return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
 }
 
