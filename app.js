@@ -1,17 +1,21 @@
 'use strict';
 
 /*
- * Світло — графік відключень для однієї адреси у Києві.
+ * Світло — графік відключень для збережених адрес у Києві (до 5).
  *
  * Дані графіка: публічне дзеркало сайту ДТЕК (MIT) — uapowerguardkit/outage-data-ua.
  * Довідник «адреса → черга»: data/addresses.json, зібраний скриптом tools/crawl-addresses.js.
  */
 
 const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv.json';
-const ADDRESSES_URL = 'data/addresses.json';
+const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
-const LS_SELECTION = 'svitlo.selection';
+const MAX_PLACES = 5;
+const LS_PLACES = 'svitlo.places';
+const LS_ACTIVE = 'svitlo.active';
+const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
 const LS_SCHEDULE = 'svitlo.schedule';
+const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як у системі
 const REFETCH_MS = 10 * 60 * 1000;
 const TICK_MS = 60 * 1000;
 
@@ -34,9 +38,12 @@ const STATE_TEXT = {
 };
 
 const app = document.getElementById('app');
-let schedule = null;          // розпарсений kyiv.json
-let selection = null;         // { groups: ['GPV2.1'], street?, house? }
-let activeGroup = null;
+let schedule = null;   // розпарсений kyiv.json
+let directory = null;  // розпарсений addresses.json
+let places = [];       // [{ id, name, street?, house?, groups: ['GPV2.1'] }]
+let activeId = null;
+let shared = null;     // тимчасова адреса з посилання ?g= (не збережена)
+const activeGroupByPlace = {};
 let tickTimer = null;
 
 /* ---------- utils ---------- */
@@ -53,9 +60,8 @@ function el(tag, attrs = {}, text) {
   return node;
 }
 
-function groupLabel(code) {
-  return 'Черга ' + String(code).replace(/^GPV/, '');
-}
+function shortGroup(code) { return String(code).replace(/^GPV/, ''); }
+function groupLabel(code) { return 'Черга ' + shortGroup(code); }
 
 function normalizeGroup(raw) {
   const s = String(raw).trim().toUpperCase().replace(/^GPV/, '');
@@ -63,10 +69,16 @@ function normalizeGroup(raw) {
 }
 
 function compareGroups(a, b) {
-  const [a1, a2] = a.replace('GPV', '').split('.').map(Number);
-  const [b1, b2] = b.replace('GPV', '').split('.').map(Number);
+  const [a1, a2] = shortGroup(a).split('.').map(Number);
+  const [b1, b2] = shortGroup(b).split('.').map(Number);
   return a1 - b1 || a2 - b2;
 }
+
+function normalizeText(s) {
+  return String(s).toLowerCase().replace(/[’ʼ`´]/g, "'").replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
 const partsFmt = new Intl.DateTimeFormat('en-CA', {
   timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -76,12 +88,7 @@ const WEEKDAY = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 
 function kyivParts(date) {
   const p = Object.fromEntries(partsFmt.formatToParts(date).map(x => [x.type, x.value]));
-  return {
-    ymd: `${p.year}-${p.month}-${p.day}`,
-    hour: Number(p.hour),
-    minute: Number(p.minute),
-    weekday: WEEKDAY[p.weekday],
-  };
+  return { ymd: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour), minute: Number(p.minute), weekday: WEEKDAY[p.weekday] };
 }
 
 function addDaysYmd(ymd, days) {
@@ -102,6 +109,109 @@ function slotTime(index) {
 
 function loadJson(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+/* ---------- theme ---------- */
+
+const THEMES = [
+  { value: 'auto', label: 'Авто' },
+  { value: 'light', label: '☀️ Світла' },
+  { value: 'dark', label: '🌙 Темна' },
+];
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+function currentTheme() {
+  const t = localStorage.getItem(LS_THEME);
+  return t === 'light' || t === 'dark' ? t : 'auto';
+}
+
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') {
+    localStorage.setItem(LS_THEME, theme);
+    document.documentElement.setAttribute('data-theme', theme);
+  } else {
+    localStorage.removeItem(LS_THEME);
+    document.documentElement.removeAttribute('data-theme');
+  }
+  const dark = theme === 'dark' || (theme === 'auto' && darkQuery.matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0b0f17' : '#1f2937');
+  renderThemeSwitches();
+}
+
+function renderThemeSwitches() {
+  const active = currentTheme();
+  for (const box of document.querySelectorAll('.theme-switch')) {
+    box.replaceChildren(...THEMES.map(t => {
+      const b = el('button', { type: 'button', 'aria-pressed': String(t.value === active) }, t.label);
+      b.addEventListener('click', () => applyTheme(t.value));
+      return b;
+    }));
+  }
+}
+
+darkQuery.addEventListener?.('change', () => { if (currentTheme() === 'auto') applyTheme('auto'); });
+
+/* ---------- saved places ---------- */
+
+function loadPlaces() {
+  const saved = loadJson(LS_PLACES);
+  places = Array.isArray(saved) ? saved.filter(p => p && Array.isArray(p.groups) && p.groups.length).slice(0, MAX_PLACES) : [];
+  if (!places.length) {
+    const legacy = loadJson(LS_LEGACY_SELECTION);
+    if (legacy?.groups?.length) {
+      places = [{ id: newId(), name: '', street: legacy.street, house: legacy.house, groups: legacy.groups }];
+      savePlaces();
+    }
+  }
+  localStorage.removeItem(LS_LEGACY_SELECTION);
+  activeId = localStorage.getItem(LS_ACTIVE);
+  if (!places.some(p => p.id === activeId)) activeId = places[0]?.id || null;
+}
+
+function savePlaces() {
+  localStorage.setItem(LS_PLACES, JSON.stringify(places));
+  if (activeId) localStorage.setItem(LS_ACTIVE, activeId);
+  else localStorage.removeItem(LS_ACTIVE);
+}
+
+function currentPlace() {
+  return shared || places.find(p => p.id === activeId) || null;
+}
+
+function streetShort(street) {
+  return String(street).replace(/^(вул|пров|просп|бул|пл|наб)\.\s*/i, '');
+}
+
+function placeLabel(p) {
+  if (p.name) return p.name;
+  if (p.street) return `${streetShort(p.street)}, ${p.house}`;
+  return p.groups.map(groupLabel).join(', ');
+}
+
+function addOrUpdatePlace(entry, editId) {
+  if (editId) {
+    const i = places.findIndex(p => p.id === editId);
+    if (i >= 0) places[i] = { ...entry, id: editId };
+    activeId = editId;
+  } else {
+    const dup = places.find(p => entry.street
+      ? p.street === entry.street && p.house === entry.house
+      : !p.street && p.groups.join() === entry.groups.join());
+    if (dup) {
+      if (entry.name) dup.name = entry.name;
+      activeId = dup.id;
+    } else {
+      const id = newId();
+      places.push({ ...entry, id });
+      activeId = id;
+    }
+  }
+  savePlaces();
+}
+
+function clearSharedFromUrl() {
+  shared = null;
+  if (location.search) history.replaceState(null, '', location.pathname);
 }
 
 /* ---------- schedule data ---------- */
@@ -147,13 +257,10 @@ function daySchedule(ymd, weekday, group) {
 
 function hoursToSlots(hours) {
   const slots = [];
-  for (let h = 1; h <= 24; h++) {
-    slots.push(...(HOUR_TO_SLOTS[hours[String(h)]] || ['none', 'none']));
-  }
+  for (let h = 1; h <= 24; h++) slots.push(...(HOUR_TO_SLOTS[hours[String(h)]] || ['none', 'none']));
   return slots;
 }
 
-/** Злиття сусідніх однакових слотів у періоди. */
 function toPeriods(slots) {
   const periods = [];
   let start = 0;
@@ -166,32 +273,72 @@ function toPeriods(slots) {
   return periods;
 }
 
+function todayContext() {
+  const now = kyivParts(new Date());
+  return {
+    now,
+    nowMinutes: now.hour * 60 + now.minute,
+    tomorrowYmd: addDaysYmd(now.ymd, 1),
+    tomorrowWeekday: now.weekday % 7 + 1,
+  };
+}
+
+/** Найгірший поточний стан серед черг адреси — для крапки в перемикачі. */
+function placeStateNow(place, ctx) {
+  const slot = Math.floor(ctx.nowMinutes / 30);
+  const states = place.groups.map(g => daySchedule(ctx.now.ymd, ctx.now.weekday, g).slots[slot]);
+  for (const s of ['off', 'maybe', 'on']) if (states.includes(s)) return s;
+  return 'none';
+}
+
 /* ---------- setup screen ---------- */
 
-let addresses = null;
-
-async function showSetup() {
+/**
+ * @param {{ mode: 'add'|'edit', place?: object }} opts
+ */
+async function showSetup(opts = { mode: 'add' }) {
   stopTick();
   app.replaceChildren(document.getElementById('tpl-setup').content.cloneNode(true));
+  renderThemeSwitches();
 
+  const editing = opts.mode === 'edit' && opts.place && !opts.place.transient ? opts.place : null;
+  const canCancel = places.length > 0 || !!shared;
   const streetInput = $('#street');
   const list = $('#street-list');
   const houseSelect = $('#house');
   const result = $('#setup-result');
+  const nameInput = $('#place-name');
   const saveBtn = $('#save');
   let chosen = null; // { street, house, groups }
 
-  fillManualGroups();
+  $('#setup-title').textContent = editing ? 'Змінити адресу' : (places.length ? 'Нова адреса' : 'Ваша адреса');
+  $('#setup-hint').textContent = editing
+    ? 'Оберіть іншу вулицю чи будинок або змініть назву.'
+    : places.length
+      ? `Можна зберегти до ${MAX_PLACES} адрес і перемикатися між ними.`
+      : 'Вкажіть адресу один раз — далі сторінка одразу показуватиме ваш графік.';
+  if (editing) nameInput.value = editing.name || '';
+
+  const cancelBtn = $('#cancel');
+  cancelBtn.hidden = !canCancel;
+  cancelBtn.addEventListener('click', () => showMain());
+
+  fillManualGroups(editing);
+
+  // Назву можна змінити й без зміни адреси.
+  nameInput.addEventListener('input', () => {
+    if (editing && !chosen) saveBtn.disabled = false;
+  });
 
   try {
-    if (!addresses) {
-      const res = await fetch(ADDRESSES_URL);
+    if (!directory) {
+      const res = await fetch(DIRECTORY_URL);
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      addresses = await res.json();
-      addresses._names = Object.keys(addresses.streets);
-      addresses._norm = addresses._names.map(normalizeText);
+      directory = await res.json();
+      directory._names = Object.keys(directory.streets);
+      directory._norm = directory._names.map(normalizeText);
     }
-    $('#data-date').textContent = 'Довідник адрес від ' + addresses.updated + ' (' + addresses._names.length + ' вулиць).';
+    $('#data-date').textContent = 'Довідник адрес від ' + directory.updated + ' (' + directory._names.length + ' вулиць).';
   } catch {
     streetInput.disabled = true;
     streetInput.placeholder = 'Довідник адрес недоступний';
@@ -209,37 +356,53 @@ async function showSetup() {
     if (q.length < 2) { list.hidden = true; return; }
     const tokens = q.split(' ').filter(Boolean);
     const found = [];
-    addresses._norm.forEach((norm, i) => {
-      if (tokens.every(t => norm.includes(t))) found.push(i);
-    });
-    // Спочатку ті, де назва (без «вул.») починається із запиту.
+    directory._norm.forEach((norm, i) => { if (tokens.every(t => norm.includes(t))) found.push(i); });
     const core = n => n.replace(/^\S+\s/, '');
     found.sort((a, b) => {
-      const sa = core(addresses._norm[a]).startsWith(tokens[0]) ? 0 : 1;
-      const sb = core(addresses._norm[b]).startsWith(tokens[0]) ? 0 : 1;
-      return sa - sb || addresses._names[a].localeCompare(addresses._names[b], 'uk');
+      const sa = core(directory._norm[a]).startsWith(tokens[0]) ? 0 : 1;
+      const sb = core(directory._norm[b]).startsWith(tokens[0]) ? 0 : 1;
+      return sa - sb || directory._names[a].localeCompare(directory._names[b], 'uk');
     });
     for (const i of found.slice(0, 40)) {
-      const li = el('li', { role: 'option' }, addresses._names[i]);
-      li.addEventListener('mousedown', e => { e.preventDefault(); pickStreet(addresses._names[i]); });
+      const li = el('li', { role: 'option' }, directory._names[i]);
+      li.addEventListener('mousedown', e => { e.preventDefault(); pickStreet(directory._names[i]); });
       list.append(li);
     }
     if (!found.length) list.append(el('li', { class: 'empty' }, 'Нічого не знайдено. Спробуйте іншу частину назви.'));
     list.hidden = false;
   }
 
-  function pickStreet(name) {
+  function pickStreet(name, focusHouse = true) {
     streetInput.value = name;
     list.hidden = true;
-    const houses = Object.keys(addresses.streets[name] || {})
-      .sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }));
+    const houses = Object.keys(directory.streets[name] || {}).sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }));
     houseSelect.replaceChildren(el('option', { value: '' }, houses.length ? 'Оберіть номер будинку' : 'Немає будинків'));
     for (const h of houses) houseSelect.append(el('option', { value: h }, h));
     houseSelect.disabled = !houses.length;
     chosen = null;
     result.hidden = true;
     saveBtn.disabled = true;
-    if (houses.length) houseSelect.focus();
+    if (houses.length && focusHouse) houseSelect.focus();
+  }
+
+  function pickHouse() {
+    const street = streetInput.value;
+    const house = houseSelect.value;
+    if (!house) { chosen = null; saveBtn.disabled = !editing; result.hidden = true; return; }
+    const raw = directory.streets[street]?.[house];
+    const idx = Array.isArray(raw) ? raw : (raw === undefined || raw === null ? [] : [raw]);
+    const groups = idx.map(i => directory.groups[i]).filter(Boolean);
+    result.hidden = false;
+    if (groups.length) {
+      result.textContent = (groups.length > 1 ? 'Черги: ' : 'Черга: ') + groups.map(shortGroup).join(', ');
+      chosen = { street, house, groups };
+      saveBtn.disabled = false;
+    } else {
+      result.textContent = 'Для цієї адреси черга не вказана. Оберіть її вручну нижче.';
+      chosen = null;
+      saveBtn.disabled = true;
+      $('.manual').open = true;
+    }
   }
 
   streetInput.addEventListener('input', renderSuggestions);
@@ -257,104 +420,146 @@ async function showSetup() {
       pickStreet(items[Math.max(activeIndex, 0)].textContent);
     }
   });
+  houseSelect.addEventListener('change', pickHouse);
 
-  houseSelect.addEventListener('change', () => {
-    const street = streetInput.value;
-    const house = houseSelect.value;
-    if (!house) { saveBtn.disabled = true; result.hidden = true; return; }
-    const raw = addresses.streets[street]?.[house];
-    const idx = Array.isArray(raw) ? raw : (raw === undefined || raw === null ? [] : [raw]);
-    const groups = idx.map(i => addresses.groups[i]).filter(Boolean);
-    result.hidden = false;
-    if (groups.length) {
-      result.textContent = 'Ваша черга: ' + groups.map(g => g.replace('GPV', '')).join(', ');
-      chosen = { street, house, groups };
-      saveBtn.disabled = false;
-    } else {
-      result.textContent = 'Для цієї адреси черга не вказана. Оберіть її вручну нижче.';
-      chosen = null;
-      saveBtn.disabled = true;
-      $('.manual').open = true;
-    }
-  });
+  // Редагування: підставити поточну адресу.
+  if (editing?.street && directory.streets[editing.street]) {
+    pickStreet(editing.street, false);
+    houseSelect.value = editing.house;
+    pickHouse();
+  }
+  if (editing) saveBtn.disabled = false;
 
   saveBtn.addEventListener('click', () => {
-    if (!chosen) return;
-    saveSelection(chosen);
+    const name = nameInput.value.trim();
+    if (chosen) {
+      addOrUpdatePlace({ name, ...chosen }, editing?.id);
+    } else if (editing) {
+      addOrUpdatePlace({ ...editing, name }, editing.id); // змінено лише назву
+    } else {
+      return;
+    }
+    if (!editing) clearSharedFromUrl();
+    showMain();
   });
 }
 
-function normalizeText(s) {
-  return String(s).toLowerCase().replace(/[’ʼ`´]/g, "'").replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function fillManualGroups() {
+function fillManualGroups(editing) {
   const select = $('#manual-group');
   const fromSchedule = Object.keys(schedule?.preset?.sch_names || schedule?.preset?.data || {});
-  const fromAddresses = addresses?.groups || [];
-  const groups = [...new Set([...fromSchedule, ...fromAddresses])].filter(g => /^GPV\d+\.\d+$/.test(g)).sort(compareGroups);
+  const fromDirectory = directory?.groups || [];
+  const groups = [...new Set([...fromSchedule, ...fromDirectory])].filter(g => /^GPV\d+\.\d+$/.test(g)).sort(compareGroups);
   select.replaceChildren(...groups.map(g => el('option', { value: g }, groupLabel(g))));
+  if (editing && !editing.street) select.value = editing.groups[0];
   $('#save-manual').addEventListener('click', () => {
-    if (select.value) saveSelection({ groups: [select.value] });
+    if (!select.value) return;
+    addOrUpdatePlace({ name: $('#place-name').value.trim(), groups: [select.value] }, editing?.id);
+    if (!editing) clearSharedFromUrl();
+    showMain();
   });
-}
-
-function saveSelection(sel) {
-  selection = sel;
-  localStorage.setItem(LS_SELECTION, JSON.stringify(sel));
-  activeGroup = sel.groups[0];
-  // Прибрати ?g= з адреси, щоб збережений вибір мав пріоритет.
-  if (location.search) history.replaceState(null, '', location.pathname);
-  showMain();
 }
 
 /* ---------- main screen ---------- */
 
 function showMain() {
+  const place = currentPlace();
+  if (!place) { showSetup({ mode: 'add' }); return; }
   app.replaceChildren(document.getElementById('tpl-main').content.cloneNode(true));
+  renderThemeSwitches();
+
   $('#change').addEventListener('click', () => {
-    localStorage.removeItem(LS_SELECTION);
-    if (location.search) history.replaceState(null, '', location.pathname);
-    selection = null;
-    showSetup();
+    const p = currentPlace();
+    showSetup(p?.transient ? { mode: 'add' } : { mode: 'edit', place: p });
+  });
+  $('#remove').addEventListener('click', askRemove);
+  $('#confirm-no').addEventListener('click', () => { $('#confirm').hidden = true; });
+  $('#confirm-yes').addEventListener('click', removeCurrent);
+  $('#shared-save').addEventListener('click', () => {
+    if (!shared) return;
+    if (places.length >= MAX_PLACES) {
+      $('#shared-text').textContent = `Уже збережено ${MAX_PLACES} адрес. Видаліть одну, щоб додати нову.`;
+      return;
+    }
+    addOrUpdatePlace({ name: '', groups: shared.groups });
+    clearSharedFromUrl();
+    showMain();
   });
   $('#share').addEventListener('click', share);
   renderMain();
   startTick();
 }
 
+function renderPlaces(ctx) {
+  const nav = $('#places');
+  const list = shared ? [shared, ...places] : places;
+  const current = currentPlace();
+  const buttons = list.map(p => {
+    const b = el('button', { class: 'place', 'aria-current': String(p === current), title: placeLabel(p) });
+    b.append(el('span', { class: 'dot ' + placeStateNow(p, ctx) }), el('span', { class: 'label' }, placeLabel(p)));
+    b.addEventListener('click', () => {
+      if (p === current) return;
+      if (shared && p !== shared) clearSharedFromUrl();
+      activeId = p.id;
+      savePlaces();
+      showMain();
+    });
+    return b;
+  });
+  if (places.length < MAX_PLACES) {
+    const add = el('button', { class: 'place add', title: 'Додати адресу' }, '+ Додати адресу');
+    add.addEventListener('click', () => showSetup({ mode: 'add' }));
+    buttons.push(add);
+  }
+  nav.replaceChildren(...buttons);
+  nav.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 function renderMain() {
   if (!$('#now')) return;
-  const group = activeGroup;
-  $('#group-name').textContent = selection.groups.length > 1
-    ? 'Черги ' + selection.groups.map(g => g.replace('GPV', '')).join(', ')
-    : groupLabel(group);
-  $('#address').textContent = selection.street ? `${selection.street}, ${selection.house}` : '';
+  const place = currentPlace();
+  if (!place) return;
+  if (!place.groups.includes(activeGroupByPlace[place.id])) activeGroupByPlace[place.id] = place.groups[0];
+  const group = activeGroupByPlace[place.id];
+  const ctx = todayContext();
+
+  renderPlaces(ctx);
+
+  $('#shared-banner').hidden = !place.transient;
+  if (place.transient) {
+    $('#shared-text').textContent = 'Ви відкрили посилання на ' + (place.groups.length > 1 ? 'черги ' : 'чергу ')
+      + place.groups.map(shortGroup).join(', ') + '.';
+  }
+  $('#change').textContent = place.transient ? 'Обрати адресу' : 'Змінити';
+  $('#remove').hidden = !!place.transient;
+
+  $('#group-name').textContent = place.name || (place.groups.length > 1
+    ? 'Черги ' + place.groups.map(shortGroup).join(', ')
+    : groupLabel(group));
+  const sub = [];
+  if (place.street) sub.push(`${place.street}, ${place.house}`);
+  if (place.name) sub.push(place.groups.map(groupLabel).join(', '));
+  $('#address').textContent = sub.join(' · ');
 
   const tabs = $('#group-tabs');
-  if (selection.groups.length > 1) {
-    tabs.hidden = false;
-    tabs.replaceChildren(...selection.groups.map(g => {
+  tabs.hidden = place.groups.length < 2;
+  if (place.groups.length > 1) {
+    tabs.replaceChildren(...place.groups.map(g => {
       const b = el('button', { class: 'btn', 'aria-pressed': String(g === group) }, groupLabel(g));
-      b.addEventListener('click', () => { activeGroup = g; renderMain(); });
+      b.addEventListener('click', () => { activeGroupByPlace[place.id] = g; renderMain(); });
       return b;
     }));
   }
 
-  const now = kyivParts(new Date());
-  const tomorrowYmd = addDaysYmd(now.ymd, 1);
-  const tomorrowWeekday = now.weekday % 7 + 1;
-  const today = daySchedule(now.ymd, now.weekday, group);
-  const tomorrow = daySchedule(tomorrowYmd, tomorrowWeekday, group);
-  const nowMinutes = now.hour * 60 + now.minute;
+  const today = daySchedule(ctx.now.ymd, ctx.now.weekday, group);
+  const tomorrow = daySchedule(ctx.tomorrowYmd, ctx.tomorrowWeekday, group);
 
-  renderNow(today, tomorrow, Math.floor(nowMinutes / 30));
+  renderNow(today, tomorrow, Math.floor(ctx.nowMinutes / 30));
 
-  $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(now.ymd), kindBadge(today.kind));
-  renderTimeline($('#today'), today, nowMinutes);
+  $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(ctx.now.ymd), kindBadge(today.kind));
+  renderTimeline($('#today'), today, ctx.nowMinutes);
   renderPeriods($('#today-list'), today);
 
-  $('#tomorrow-title').replaceChildren('Завтра, ' + formatDayTitle(tomorrowYmd), kindBadge(tomorrow.kind));
+  $('#tomorrow-title').replaceChildren('Завтра, ' + formatDayTitle(ctx.tomorrowYmd), kindBadge(tomorrow.kind));
   renderTimeline($('#tomorrow'), tomorrow, null);
   renderPeriods($('#tomorrow-list'), tomorrow);
 
@@ -367,6 +572,24 @@ function renderMain() {
   if (schedule?.fact?.update) parts.push('Графік ДТЕК оновлено: ' + schedule.fact.update + '.');
   if (schedule?._offline) parts.push('Немає зв’язку — показано збережені дані.');
   $('#updated').textContent = parts.join(' ');
+}
+
+function askRemove() {
+  const p = currentPlace();
+  if (!p || p.transient) return;
+  $('#confirm-text').textContent = `Видалити адресу «${placeLabel(p)}»?`;
+  $('#confirm').hidden = false;
+}
+
+function removeCurrent() {
+  const p = currentPlace();
+  if (!p || p.transient) return;
+  places = places.filter(x => x.id !== p.id);
+  delete activeGroupByPlace[p.id];
+  activeId = places[0]?.id || null;
+  savePlaces();
+  if (places.length || shared) showMain();
+  else showSetup({ mode: 'add' });
 }
 
 function kindBadge(kind) {
@@ -400,10 +623,10 @@ function renderNow(today, tomorrow, slot) {
   else until = 'до ' + at(end);
   if (until) box.append(el('div', { class: 'until' }, until));
 
-  if (end < all.length && nextState && nextState !== 'none') {
+  if (end < all.length && nextState && nextState !== 'none' && state !== 'off') {
     const label = { on: 'Далі світло', off: 'Далі відключення', maybe: 'Далі можливе відключення' }[nextState];
     const to = nextEnd >= all.length ? '' : '–' + (nextEnd >= 48 ? slotTime(nextEnd - 48) : slotTime(nextEnd));
-    if (state !== 'off') box.append(el('div', { class: 'next' }, `${label}: ${at(end)}${to}`));
+    box.append(el('div', { class: 'next' }, `${label}: ${at(end)}${to}`));
   }
   if (today.kind === 'plan') box.append(el('div', { class: 'next' }, 'За плановим графіком — фактичний ще не опубліковано.'));
 }
@@ -418,9 +641,8 @@ function renderTimeline(container, day, nowMinutes) {
   }
   const scale = el('div', { class: 'timeline-scale' });
   for (const h of ['00', '06', '12', '18', '24']) scale.append(el('span', {}, h));
-  container.nextElementSibling?.classList.contains('timeline-scale')
-    ? container.nextElementSibling.replaceWith(scale)
-    : container.after(scale);
+  if (container.nextElementSibling?.classList.contains('timeline-scale')) container.nextElementSibling.replaceWith(scale);
+  else container.after(scale);
 }
 
 function renderPeriods(list, day) {
@@ -445,11 +667,13 @@ function renderPeriods(list, day) {
 }
 
 async function share() {
-  const url = location.origin + location.pathname + '?g=' + selection.groups.map(g => g.replace('GPV', '')).join(',');
+  const place = currentPlace();
+  if (!place) return;
+  const url = location.origin + location.pathname + '?g=' + place.groups.map(shortGroup).join(',');
   const btn = $('#share');
   try {
     if (navigator.share) {
-      await navigator.share({ title: 'Графік відключень', text: selection.groups.map(groupLabel).join(', '), url });
+      await navigator.share({ title: 'Графік відключень', text: place.groups.map(groupLabel).join(', '), url });
       return;
     }
     await navigator.clipboard.writeText(url);
@@ -482,17 +706,29 @@ async function refresh() {
 }
 
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && selection && Date.now() - lastFetch > 60 * 1000) {
+  if (document.visibilityState === 'visible' && $('#now') && Date.now() - lastFetch > 60 * 1000) {
     await refresh();
     renderMain();
   }
 });
 
 async function init() {
+  applyTheme(currentTheme());
+  loadPlaces();
+
   const fromUrl = new URLSearchParams(location.search).get('g');
   const urlGroups = (fromUrl || '').split(',').map(normalizeGroup).filter(Boolean);
-  if (urlGroups.length) selection = { groups: urlGroups };
-  else selection = loadJson(LS_SELECTION);
+  if (urlGroups.length) {
+    const saved = places.find(p => !p.street && p.groups.join() === urlGroups.join())
+      || places.find(p => p.groups.join() === urlGroups.join());
+    if (saved) {
+      activeId = saved.id;
+      savePlaces();
+      history.replaceState(null, '', location.pathname);
+    } else {
+      shared = { id: 'shared', name: '', groups: urlGroups, transient: true };
+    }
+  }
 
   try {
     lastFetch = Date.now();
@@ -502,12 +738,7 @@ async function init() {
     return;
   }
 
-  if (selection?.groups?.length) {
-    activeGroup = selection.groups[0];
-    showMain();
-  } else {
-    showSetup();
-  }
+  showMain();
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});

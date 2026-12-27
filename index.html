@@ -11,6 +11,13 @@
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Світло">
+  <script>
+    // Застосувати збережену тему до відмальовки сторінки, щоб не було «миготіння».
+    try {
+      var t = localStorage.getItem('svitlo.theme');
+      if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -20,8 +27,8 @@
 
   <template id="tpl-setup">
     <section class="card setup">
-      <h1>Ваша адреса</h1>
-      <p class="hint">Вкажіть адресу один раз — далі сторінка одразу показуватиме ваш графік.</p>
+      <h1 id="setup-title">Ваша адреса</h1>
+      <p class="hint" id="setup-hint">Вкажіть адресу один раз — далі сторінка одразу показуватиме ваш графік.</p>
 
       <label for="street">Вулиця</label>
       <div class="autocomplete">
@@ -35,25 +42,49 @@
       </select>
 
       <p id="setup-result" class="setup-result" hidden></p>
-      <button id="save" class="btn primary" disabled>Показати мій графік</button>
+
+      <label for="place-name">Назва <span class="optional">(необов’язково)</span></label>
+      <input id="place-name" type="text" maxlength="24" autocomplete="off" placeholder="Наприклад: Мама, Дім, Дача">
+
+      <button id="save" class="btn primary" disabled>Показати графік</button>
+      <button id="cancel" class="btn cancel" hidden>Скасувати</button>
 
       <p class="hint small" id="data-date"></p>
       <details class="manual">
-        <summary>Знаю свою чергу — обрати вручну</summary>
+        <summary>Знаю чергу — обрати вручну</summary>
         <select id="manual-group"></select>
         <button id="save-manual" class="btn">Обрати</button>
       </details>
     </section>
+    <div class="theme-row"><div class="theme-switch" role="group" aria-label="Тема оформлення"></div></div>
   </template>
 
   <template id="tpl-main">
+    <nav id="places" class="places" aria-label="Мої адреси"></nav>
+
+    <div id="shared-banner" class="banner" hidden>
+      <span id="shared-text"></span>
+      <button id="shared-save" class="btn small">Додати до моїх адрес</button>
+    </div>
+
     <header class="top">
       <div>
         <div class="group-name" id="group-name"></div>
         <div class="address" id="address"></div>
       </div>
-      <button id="change" class="btn link">Змінити</button>
+      <div class="actions">
+        <button id="change" class="btn link">Змінити</button>
+        <button id="remove" class="btn link">Видалити</button>
+      </div>
     </header>
+
+    <div id="confirm" class="confirm" hidden>
+      <span id="confirm-text"></span>
+      <div>
+        <button id="confirm-yes" class="btn small danger">Так, видалити</button>
+        <button id="confirm-no" class="btn small">Ні</button>
+      </div>
+    </div>
 
     <nav id="group-tabs" class="tabs" hidden></nav>
 
@@ -83,6 +114,7 @@
       <p id="updated"></p>
       <p>Джерело: <a href="https://www.dtek-kem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайт ДТЕК Київські електромережі</a>. Графік може змінюватися — у разі сумнівів перевіряйте на сайті.</p>
       <p><button id="share" class="btn link">Поділитися посиланням на цю чергу</button></p>
+      <div class="theme-switch" role="group" aria-label="Тема оформлення"></div>
     </footer>
   </template>
 
