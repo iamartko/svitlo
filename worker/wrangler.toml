@@ -7,7 +7,7 @@ compatibility_date = "2026-12-01"
 crons = ["0-9,30-39 * * * *"]
 
 [vars]
-ALLOWED_ORIGINS = "https://iamartko.github.io,http://localhost:8765"
+ALLOWED_ORIGINS = "https://svitloa.pp.ua,https://iamartko.github.io,http://localhost:8765"
 VAPID_SUBJECT = "https://iamartko.github.io/svitlo/"
 VAPID_PUBLIC = "BIgWSKz7F-C8_3Gi19iK2nxpg0VcOXeiulImH-wDWBDB6dQZ7L-wzJHlLZN4a-DpMrJ777TIF48rUEs25hwJuHs"      # приватний ключ — секрет VAPID_PRIVATE_JWK (scripts/gen-vapid.mjs)
 MAX_SENDS = "15"       # безкоштовний тариф: 10 мс CPU і 50 вихідних запитів на запуск
