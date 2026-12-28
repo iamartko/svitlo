@@ -474,3 +474,4 @@ a { color: inherit; }
 .install-steps li + li { margin-top: 6px; }
 .install-steps svg { vertical-align: -3px; }
 .install-steps .install-note { list-style: none; margin-left: -22px; font-size: 13px; color: var(--muted); }
+.foot .version { font-size: 12px; opacity: .7; margin-top: 10px; }

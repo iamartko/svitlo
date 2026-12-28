@@ -11,6 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
+const APP_VERSION = '1.34.0'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -873,6 +874,7 @@ function showMain() {
   app.replaceChildren(document.getElementById('tpl-main').content.cloneNode(true));
   renderThemeSwitches();
   renderStartPref();
+  $('.foot').append(el('p', { class: 'version' }, 'версія ' + APP_VERSION));
 
   $('#change').addEventListener('click', () => {
     const p = currentPlace();
@@ -1475,8 +1477,29 @@ document.addEventListener('visibilitychange', () => {
   if (!$('#now')) return;
   if (document.hidden) { stopCycle(); return; }
   if (hiddenAt && Date.now() - hiddenAt >= RESUME_FIRST_MS) resumeOnFirstPlace();
+  checkForUpdate();
   runCycle();
 });
+
+/*
+ * Оновлення сайту. iPhone, повертаючи застосунок із фону, не перезавантажує сторінку, тож перевіряємо
+ * новий sw.js самі. Коли нова версія стала активною (skipWaiting + clients.claim), один раз
+ * перезавантажуємося — але лише на головному екрані, щоб не збити введення адреси.
+ */
+function checkForUpdate() {
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+}
+
+let reloadOnUpdate = false;
+function watchForUpdates() {
+  if (!navigator.serviceWorker?.controller) return; // перше встановлення — сторінка й так свіжа
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadOnUpdate) return;
+    if (!$('#now')) { reloadOnUpdate = true; return; } // не на головному екрані — нова версія буде з наступного відкриття
+    reloadOnUpdate = true;
+    location.reload();
+  });
+}
 
 async function init() {
   applyTheme(currentTheme());
@@ -1520,7 +1543,8 @@ async function init() {
   else showMain();
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    watchForUpdates();
+    navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
   }
   checkPushOnStart().catch(() => {});
 }
