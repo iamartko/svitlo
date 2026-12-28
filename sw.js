@@ -1,5 +1,5 @@
 // Офлайн-кеш оболонки сторінки. Дані графіка кешуються в localStorage (app.js).
-const CACHE = 'svitlo-v32';
+const CACHE = 'svitlo-v33';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
@@ -15,12 +15,15 @@ self.addEventListener('activate', e => {
 });
 
 // Network-first для власних файлів, щоб оновлення приходили одразу; кеш — коли немає мережі.
+// cache: 'no-cache' — щоразу перепитуємо сервер (304, якщо файл не змінився): Cloudflare дає .js/.css
+// кеш браузера на 4 год, і без цього після публікації телефон годинами тримав би старий app.js.
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/data/addresses.json')) return;
+  const request = e.request.mode === 'navigate' ? e.request : new Request(e.request, { cache: 'no-cache' });
   e.respondWith(
-    fetch(e.request)
+    fetch(request)
       .then(res => {
         const copy = res.clone();
         caches.open(CACHE).then(c => c.put(e.request, copy));
