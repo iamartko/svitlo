@@ -1,9 +1,15 @@
 // node --no-warnings worker/test/lookup.test.mjs — GET /lookup, /streets, /houses: черга й підказки адрес через YASNO (заглушка).
 // LIVE=1 — додатково одна перевірка на справжньому API YASNO.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.js';
 
-const env = { ALLOWED_ORIGINS: 'https://svitloa.pp.ua' };
+const sql = new DatabaseSync(':memory:');
+sql.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+const stmt = (q, a = []) => ({ bind: (...b) => stmt(q, b), run: async () => sql.prepare(q).run(...a), first: async () => sql.prepare(q).get(...a) ?? null, all: async () => ({ results: sql.prepare(q).all(...a) }) });
+const env = { ALLOWED_ORIGINS: 'https://svitloa.pp.ua', DB: { prepare: q => stmt(q), batch: async l => { for (const x of l) await x.run(); } } };
+const clearCache = () => sql.exec('DELETE FROM yasno_cache; DELETE FROM meta;');
 const call = (path, origin = 'https://svitloa.pp.ua') =>
   worker.fetch(new Request('https://w.example' + path, { headers: origin ? { Origin: origin } : {} }), env);
 const q = (o) => new URLSearchParams(o).toString();
@@ -56,13 +62,47 @@ r = await (await call('/houses?' + q({ street: 'вул. Невідома', q: '1
 assert.deepEqual(r, { houses: [] });
 console.log('streets/houses: OK');
 
-// YASNO недоступний → 502, сторінка лишається з чергою з довідника.
-globalThis.fetch = async () => new Response('down', { status: 503 });
-assert.equal((await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).status, 502);
+// Кеш у D1: та сама адреса вдруге — без жодного запиту до YASNO.
+const before = seen.length;
+r = await (await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).json();
+assert.deepEqual(r, { groups: ['GPV20.1'] });
+assert.equal(seen.length, before);
+// Черга застаріла (3 год) — оновлюємо лише її, id вулиці й будинку беремо з кешу.
+sql.prepare("UPDATE yasno_cache SET fetched_at = fetched_at - 4 * 3600000 WHERE key LIKE '/group%'").run();
+await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }));
+assert.deepEqual(seen.slice(before).map(x => x.split('?')[0]), ['group']);
+console.log('cache: OK');
+
+// YASNO недоступний (5xx) — віддаємо збережене; без кешу — 503, сайт лишається з чергою з довідника.
+const mock = globalThis.fetch;
+let calls = 0;
+globalThis.fetch = async () => { calls++; return new Response('down', { status: 503 }); };
+sql.prepare("UPDATE yasno_cache SET fetched_at = 0").run();
+r = await (await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).json();
+assert.deepEqual(r, { groups: ['GPV20.1'] });                                     // застаріле, але є
+clearCache();
+assert.equal((await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).status, 503);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM meta").get().n, 0);           // 5xx — без паузи
 console.log('yasno down: OK');
+
+// YASNO нас обмежив: 403 або HTML-сторінка захисту з кодом 200 → 30 хв не звертаємось.
+for (const blocked of [new Response('<html>Incapsula</html>', { status: 200 }), new Response('no', { status: 403 })]) {
+  clearCache();
+  globalThis.fetch = async () => { calls++; return blocked.clone(); };
+  assert.equal((await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).status, 503);
+  const pausedAt = calls;
+  assert.equal((await call('/lookup?' + q({ street: 'просп. Берестейський', house: '123' }))).status, 503);
+  assert.equal(calls, pausedAt);                                                  // під час паузи — жодного запиту
+  sql.prepare("UPDATE meta SET value = '0'").run();                               // пауза минула
+  globalThis.fetch = mock;
+  r = await (await call('/lookup?' + q({ street: 'просп. Берестейський', house: '123' }))).json();
+  assert.deepEqual(r, { groups: ['GPV1.1'] });
+}
+console.log('yasno pause: OK');
 
 if (process.env.LIVE) {
   globalThis.fetch = realFetch;
+  clearCache();
   r = await (await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).json();
   assert.deepEqual(r, { groups: ['GPV20.1'] });
   console.log('live YASNO: OK', JSON.stringify(r));

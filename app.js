@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.35.1'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.35.2'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -254,8 +254,8 @@ darkQuery.addEventListener?.('change', () => { if (currentTheme() === 'auto') ap
 // Довідник адрес застаріває: ДТЕК переводить будинки в інші черги. Тому чергу щоразу уточнюємо на сервері
 // (worker/ → публічний API YASNO), а довідник лишається для підказок і на випадок, коли сервер недоступний.
 
-const RECHECK_MS = 60 * 60 * 1000;           // збережені адреси перевіряємо щогодини (YASNO кешуємо на годину)
-const RECHECK_RETRY_MS = 10 * 60 * 1000;     // після невдалої спроби — не частіше ніж раз на 10 хв
+const RECHECK_MS = 6 * 60 * 60 * 1000;       // збережені адреси перевіряємо 4 рази на добу (сервер кешує черги на 3 год)
+const RECHECK_RETRY_MS = 30 * 60 * 1000;     // після невдалої спроби — не частіше ніж раз на 30 хв
 const LOOKUP_TIMEOUT_MS = 6000;
 
 function liveLookupAvailable() { return Boolean(PUSH_API); }
@@ -291,7 +291,7 @@ let recheckRunning = false;
 let recheckAttemptAt = 0;
 let queueChangeMsg = null; // показати на головному екрані, якщо зміну знайшли, поки був відкритий інший
 
-/** Щогодини (при відкритті, поверненні з фону й поки сайт відкритий) уточнює черги збережених адрес. */
+/** Раз на 6 год (при відкритті, поверненні з фону й поки сайт відкритий) уточнює черги збережених адрес. */
 async function recheckPlaces() {
   if (!liveLookupAvailable() || recheckRunning || Date.now() - recheckAttemptAt < RECHECK_RETRY_MS) return;
   const due = places.filter(p => p.street && p.house && !(Date.now() - (p.checkedAt || 0) < RECHECK_MS));
@@ -838,7 +838,7 @@ async function sendPushSync({ confirm, subscription } = {}) {
   try {
     const sub = subscription || await (await pushRegistration()).pushManager.getSubscription();
     if (!sub) { localStorage.removeItem(LS_PUSH_PENDING); return null; } // підписки немає — на сервері нема що оновлювати
-    // Вулиця й будинок — щоб сервер сам щогодини звіряв чергу з YASNO, навіть коли сайт не відкривають.
+    // Вулиця й будинок — щоб сервер сам звіряв чергу з YASNO (раз на 6 год), навіть коли сайт не відкривають.
     const watched = places.filter(p => p.notify).map(p => ({
       id: p.id, label: notifyLabel(p), groups: p.groups, ...(p.street && p.house ? { street: p.street, house: p.house } : {}),
     }));

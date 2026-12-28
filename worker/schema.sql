@@ -31,3 +31,16 @@ CREATE TABLE IF NOT EXISTS codes (
   created_at INTEGER NOT NULL,
   revoked_at INTEGER
 );
+
+-- Кеш відповідей YASNO (id вулиць і будинків — 7 днів, черги — 3 год): один запит до YASNO на адресу за TTL.
+CREATE TABLE IF NOT EXISTS yasno_cache (
+  key        TEXT PRIMARY KEY,       -- шлях і параметри запиту до YASNO
+  body       TEXT NOT NULL,          -- відповідь (JSON)
+  fetched_at INTEGER NOT NULL
+);
+
+-- Службові значення: yasno_pause_until — до коли не звертаємось до YASNO (він нас обмежив).
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);

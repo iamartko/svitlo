@@ -50,13 +50,16 @@ assert.equal(rows.p4.checked_at, null);                    // черга вру�
 assert.equal(rows.p5.groups, ',GPV9.1,');                 // YASNO не знає — лишаємо як є
 assert.equal(rows.p5.checked_at, now.getTime());
 assert.equal(pushes.length, 2);
-// За годину — ще не час; через годину — знову, але змін уже немає.
-r = await recheckQueues(env, new Date(now.getTime() + 30 * 60000));
+// Через 5 год — ще не час (раз на 6 год); через 6 год — знову, але змін уже немає.
+r = await recheckQueues(env, new Date(now.getTime() + 5 * 3600000));
 assert.equal(r.checked, 0);
-r = await recheckQueues(env, new Date(now.getTime() + 60 * 60000));
+sql.exec("UPDATE yasno_cache SET fetched_at = fetched_at - 6 * 3600000");          // кеш черг (3 год) застарів
+r = await recheckQueues(env, new Date(now.getTime() + 6 * 3600000));
 assert.deepEqual([r.checked, r.changed], [3, 0]);
-// YASNO недоступний — нічого не ламаємо.
-globalThis.fetch = async () => new Response('down', { status: 503 });
-r = await recheckQueues(env, new Date(now.getTime() + 2 * 3600000));
+// YASNO нас обмежив (403) — пауза, кеш застарів → адреси пропускаємо, нічого не ламаємо.
+sql.exec("DELETE FROM yasno_cache");
+globalThis.fetch = async () => new Response('no', { status: 403 });
+r = await recheckQueues(env, new Date(now.getTime() + 12 * 3600000));
 assert.deepEqual([r.checked, r.failed], [0, 3]);
+assert.ok(Number(sql.prepare("SELECT value FROM meta WHERE key = 'yasno_pause_until'").get().value) > Date.now());
 console.log('recheckQueues: OK');
