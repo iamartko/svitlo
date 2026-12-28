@@ -2,9 +2,10 @@ name = "svitlo-push"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# Запуск лише у хвилини перед межами півгодини (за 30…21 хв до :00 і :30): xx:30–39 і xx:00–09.
+# Розсилка — у хвилини біля меж півгодини: xx:30–39 і xx:00–09 (за 30 хв до межі й щойно після неї).
+# Перевірка черг адрес у YASNO — щогодини о xx:20 (RECHECK_CRON у src/index.js має збігатися).
 [triggers]
-crons = ["0-9,30-39 * * * *"]
+crons = ["0-9,30-39 * * * *", "20 * * * *"]
 
 [vars]
 ALLOWED_ORIGINS = "https://svitloa.pp.ua,https://iamartko.github.io,http://localhost:8765"
@@ -25,6 +26,14 @@ name = "SYNC_LIMITER"
 namespace_id = "7102"
   [ratelimits.simple]
   limit = 30
+  period = 60
+
+# Актуальна черга й підказки адрес через YASNO: 60 запитів за хвилину з однієї IP.
+[[ratelimits]]
+name = "LOOKUP_LIMITER"
+namespace_id = "7103"
+  [ratelimits.simple]
+  limit = 60
   period = 60
 
 [[d1_databases]]

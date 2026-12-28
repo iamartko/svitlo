@@ -1,6 +1,8 @@
 // svitlo-push: сповіщення за 30 хв до зміни стану світла і в момент зміни для адрес із сайту «Світло».
 //   fetch     — POST /code: перевірка коду доступу; POST /sync: підписка браузера і список адрес зі сповіщеннями.
-//   scheduled — у хвилини біля межі півгодини рахує, кому змінюється стан (за 30 хв і щойно), і надсилає Web Push.
+//   GET /lookup, /streets, /houses — актуальна черга й підказки адрес із публічного API YASNO (див. «адреси»).
+//   scheduled — у хвилини біля межі півгодини рахує, кому змінюється стан (за 30 хв і щойно), і надсилає Web Push;
+//               раз на годину (cron RECHECK_CRON) уточнює в YASNO черги адрес зі сповіщеннями.
 import { importVapidKey, sendPush, b64uToBytes } from './webpush.js';
 import { kyivParts, addDaysYmd, slotTime, indexFacts, daySchedule, worstState } from './schedule.js';
 
@@ -8,6 +10,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const LEAD_MIN = 30;        // попереджаємо за 30 хв
 const CATCH_UP_MIN = 10;    // якщо не встигли (ліміти) — дошлемо протягом наступних 10 хв
 const MAX_PLACES = 5;
+const RECHECK_CRON = '20 * * * *'; // має збігатися з другим записом crons у wrangler.toml
 const PUSH_HOSTS = ['fcm.googleapis.com', 'push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
 
 export default {
@@ -20,12 +23,13 @@ export default {
     if (env.DEV_ROUTES === '1' && url.pathname === '/__dev/run') {
       return json(await runNotifications(env, new Date(url.searchParams.get('at') || Date.now())));
     }
-    const routes = { '/sync': handleSync, '/code': handleCode };
-    if (request.method === 'POST' && routes[url.pathname]) {
+    const routes = request.method === 'POST' ? { '/sync': handleSync, '/code': handleCode }
+      : request.method === 'GET' ? { '/lookup': handleLookup, '/streets': handleStreets, '/houses': handleHouses } : {};
+    if (routes[url.pathname]) {
       if (!cors) return json({ error: 'origin not allowed' }, 403);
       if (!(await allowedRate(request, env, url.pathname))) return json({ error: 'rate limit' }, 429, { ...cors, 'Retry-After': '60' });
       try {
-        return json(await routes[url.pathname](request, env), 200, cors);
+        return json(await routes[url.pathname](request, env, url), 200, cors);
       } catch (err) {
         return json({ error: err.message }, err.status || 500, cors);
       }
@@ -34,7 +38,8 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runNotifications(env, new Date(event.scheduledTime)).then(r => console.log(JSON.stringify(r))));
+    const job = event.cron === RECHECK_CRON ? recheckQueues : runNotifications;
+    ctx.waitUntil(job(env, new Date(event.scheduledTime)).then(r => console.log(JSON.stringify(r))));
   },
 };
 
@@ -44,11 +49,12 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 
 /**
  * Обмеження частоти з однієї IP-адреси (Cloudflare Rate Limiting, лічильник на кожну локацію Cloudflare):
- * /code — щоб не підбирали коди, /sync — щоб не навантажували базу й не розсилали тестові сповіщення.
+ * /code — щоб не підбирали коди, /sync — щоб не навантажували базу й не розсилали тестові сповіщення,
+ * /lookup, /streets, /houses — щоб наш сервер не став проксі для масового вивантаження YASNO.
  * Без прив'язки (тести) — не обмежуємо.
  */
 async function allowedRate(request, env, path) {
-  const limiter = path === '/code' ? env.CODE_LIMITER : env.SYNC_LIMITER;
+  const limiter = path === '/code' ? env.CODE_LIMITER : path === '/sync' ? env.SYNC_LIMITER : env.LOOKUP_LIMITER;
   if (!limiter) return true;
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   const { success } = await limiter.limit({ key: path + ':' + ip });
@@ -80,8 +86,11 @@ function cleanPlace(p) {
   if (!p || typeof p.id !== 'string' || !/^[a-z0-9]{1,32}$/i.test(p.id)) throw new HttpError(400, 'bad place id');
   const groups = Array.isArray(p.groups) ? p.groups.filter(g => typeof g === 'string' && /^GPV\d{1,2}\.\d$/.test(g)).slice(0, 4) : [];
   if (!groups.length) throw new HttpError(400, 'bad groups');
-  const label = String(p.label || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) || 'Адреса';
-  return { id: p.id, label, groups: ',' + groups.join(',') + ',' };
+  const text = (v, max) => String(v || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
+  const label = text(p.label, 40) || 'Адреса';
+  // Вулиця й будинок — щоб сервер сам уточнював чергу в YASNO (recheckQueues). Без них (черга вручну) — не перевіряємо.
+  const street = text(p.street, 120), house = text(p.house, 40);
+  return { id: p.id, label, groups: ',' + groups.join(',') + ',', street: street && house ? street : null, house: street && house ? house : null };
 }
 
 async function readJson(request) {
@@ -131,10 +140,15 @@ async function handleSync(request, env) {
       ? db.prepare(`DELETE FROM watches WHERE endpoint = ? AND place_id NOT IN (${ids.map(() => '?').join(',')})`).bind(sub.endpoint, ...ids)
       : db.prepare('DELETE FROM watches WHERE endpoint = ?').bind(sub.endpoint),
     ...places.map(p => db.prepare(
-      `INSERT INTO watches (endpoint, p256dh, auth, place_id, label, groups, code_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO watches (endpoint, p256dh, auth, place_id, label, groups, street, house, code_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (endpoint, place_id) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label,
-         groups = excluded.groups, code_hash = excluded.code_hash`
-    ).bind(sub.endpoint, sub.keys.p256dh, sub.keys.auth, p.id, p.label, p.groups, codeHash, Date.now())),
+         code_hash = excluded.code_hash, street = excluded.street, house = excluded.house,
+         -- Та сама адреса, а сервер щойно звірив чергу з YASNO — лишаємо його чергу (телефон міг не встигнути уточнити свою).
+         groups = CASE WHEN watches.street IS excluded.street AND watches.house IS excluded.house AND watches.checked_at > ?
+                       THEN watches.groups ELSE excluded.groups END,
+         checked_at = CASE WHEN watches.street IS excluded.street AND watches.house IS excluded.house THEN watches.checked_at END`
+    ).bind(sub.endpoint, sub.keys.p256dh, sub.keys.auth, p.id, p.label, p.groups, p.street, p.house, codeHash, Date.now(),
+      Date.now() - 2 * RECHECK_AGE_MS)),
   ];
   await db.batch(stmts);
 
@@ -154,6 +168,144 @@ async function handleSync(request, env) {
 async function vapidFromEnv(env) {
   if (!env.VAPID_PRIVATE_JWK || !env.VAPID_PUBLIC) throw new HttpError(500, 'VAPID keys are not configured');
   return { publicKey: env.VAPID_PUBLIC, subject: env.VAPID_SUBJECT, privateKey: await importVapidKey(env.VAPID_PRIVATE_JWK), jwtCache: new Map() };
+}
+
+/* ---------- адреси: актуальна черга з YASNO ---------- */
+// Довідник адрес на сайті збирається з ДТЕК вручну й застаріває: ДТЕК переводить будинки в інші черги.
+// YASNO (той самий ДТЕК для побутових клієнтів) має публічний API з актуальною чергою — питаємо його
+// через наш сервер (браузеру він не дозволяє запити з чужих сайтів). Адресу ніде не зберігаємо.
+// Будинок з кількома вводами («24 ввод 1», «24 ввод 2») — як у ДТЕК: один будинок, черги всіх вводів.
+
+const YASNO_API = 'https://app.yasno.ua/api/blackout-service/public/shutdowns/addresses/v2';
+const YASNO_KYIV = { regionId: '25', dsoId: '902' };
+const YASNO_CACHE_S = 3600; // відповіді YASNO кешуємо на годину в Cloudflare
+const INPUT_SUFFIX = /\s*ввод\s*\d+\s*$/i;
+const LATIN_TO_CYR = { a: 'а', b: 'б', v: 'в', g: 'г', d: 'д', e: 'е' };
+
+export const normStreet = s => String(s).toLowerCase().replace(/[’ʼ`´]/g, "'").replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim();
+export const normHouse = s => String(s).toLowerCase().replace(/\s+/g, '').replace(/[‐‑‒–—]/g, '-').replace(/[abvgde]/g, c => LATIN_TO_CYR[c]);
+const houseBase = value => String(value).replace(INPUT_SUFFIX, '');
+
+async function yasno(path, params) {
+  const url = new URL(YASNO_API + path);
+  for (const [k, v] of Object.entries({ ...YASNO_KYIV, ...params })) url.searchParams.set(k, v);
+  const res = await fetch(url, { headers: { Accept: 'application/json' }, cf: { cacheTtl: YASNO_CACHE_S, cacheEverything: true } });
+  if (!res.ok) throw new HttpError(502, 'yasno HTTP ' + res.status);
+  const data = await res.json();
+  return Array.isArray(data) ? data.filter(x => x && Number.isFinite(x.id) && typeof x.value === 'string') : data;
+}
+
+function param(url, name, max, min = 1) {
+  const v = String(url.searchParams.get(name) || '').replace(/[\u0000-\u001f]/g, '').trim();
+  if (v.length < min || v.length > max) throw new HttpError(400, 'bad ' + name);
+  return v;
+}
+
+/** Вулиця YASNO з тією ж назвою, що й у довіднику ДТЕК («просп. Берестейський»), або null. */
+async function findStreet(name) {
+  const want = normStreet(name);
+  const core = name.replace(/^\S+\.\s*/, ''); // без «вул.», якщо за повною назвою не знайшлось
+  for (const query of core && core !== name ? [name, core] : [name]) {
+    const hit = (await yasno('/streets', { query })).find(x => normStreet(x.value) === want);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Будинок і всі його вводи. */
+async function findHouses(streetId, house) {
+  const want = normHouse(house);
+  return (await yasno('/houses', { streetId, query: house })).filter(x => normHouse(houseBase(x.value)) === want);
+}
+
+const groupCode = g => (Number.isInteger(g?.group) && Number.isInteger(g?.subgroup) ? `GPV${g.group}.${g.subgroup}` : null);
+const byGroup = (a, b) => {
+  const [a1, a2] = a.slice(3).split('.').map(Number), [b1, b2] = b.slice(3).split('.').map(Number);
+  return a1 - b1 || a2 - b2;
+};
+
+/** Актуальні черги адреси з YASNO (['GPV1.1', 'GPV33.1']) або null, якщо YASNO її не знає. */
+export async function lookupGroups(streetName, house) {
+  const street = await findStreet(streetName);
+  if (!street) return null;
+  const houses = (await findHouses(street.id, house)).slice(0, 6);
+  if (!houses.length) return null;
+  const found = await Promise.all(houses.map(h => yasno('/group', { streetId: street.id, houseId: h.id })));
+  const groups = [...new Set(found.map(groupCode).filter(Boolean))].sort(byGroup);
+  return groups.length ? groups : null;
+}
+
+/** GET /lookup?street=&house= → { groups: ['GPV1.1'] } або { groups: null }, якщо YASNO адреси не знає. */
+async function handleLookup(request, env, url) {
+  return { groups: await lookupGroups(param(url, 'street', 120), param(url, 'house', 40)) };
+}
+
+/* ---------- перевірка черг адрес зі сповіщеннями ---------- */
+// ДТЕК переводить будинки в інші черги; телефон уточнює чергу, лише коли сайт відкрито. Тому сервер сам
+// щогодини перевіряє адреси зі сповіщеннями (вулиця й будинок приходять із /sync) і, якщо черга змінилась,
+// оновлює її для розсилки та повідомляє людину. Ліміт безкоштовного тарифу — 50 запитів на запуск,
+// одна адреса — до 9 запитів до YASNO, тож за раз — кілька адрес, найдавніше перевірені першими.
+
+const RECHECK_AGE_MS = 60 * 60 * 1000;
+const RECHECK_PER_RUN = 4;
+
+export async function recheckQueues(env, now = new Date()) {
+  const db = env.DB;
+  const due = (await db.prepare(
+    `SELECT street, house, MIN(COALESCE(checked_at, 0)) AS checked FROM watches
+     WHERE street IS NOT NULL AND house IS NOT NULL AND COALESCE(checked_at, 0) < ?
+     GROUP BY street, house ORDER BY checked LIMIT ?`
+  ).bind(now.getTime() - RECHECK_AGE_MS + 60000, RECHECK_PER_RUN).all()).results;
+  const result = { checked: 0, changed: 0, notified: 0, failed: 0 };
+  let vapid = null;
+  for (const { street, house } of due) {
+    let groups;
+    try { groups = await lookupGroups(street, house); } catch (err) { result.failed++; console.warn('recheck', err.message); continue; }
+    result.checked++;
+    const stamp = db.prepare('UPDATE watches SET checked_at = ? WHERE street = ? AND house = ?').bind(now.getTime(), street, house);
+    if (!groups) { await stamp.run(); continue; } // YASNO адреси не знає — лишаємо чергу з телефона
+    const value = ',' + groups.join(',') + ',';
+    const rows = (await db.prepare(
+      `SELECT w.rowid AS id, w.endpoint, w.p256dh, w.auth, w.place_id, w.label, w.groups
+       FROM watches w JOIN codes c ON c.code_hash = w.code_hash AND c.revoked_at IS NULL
+       WHERE w.street = ? AND w.house = ? AND w.groups <> ?`
+    ).bind(street, house, value).all()).results;
+    await db.batch([
+      db.prepare('UPDATE watches SET groups = ? WHERE street = ? AND house = ?').bind(value, street, house),
+      stamp,
+    ]);
+    if (!rows.length) continue;
+    result.changed += rows.length;
+    vapid = vapid || await vapidFromEnv(env);
+    const short = g => g.split(',').filter(Boolean).map(x => x.replace(/^GPV/, '')).join(', ');
+    for (const row of rows) {
+      try {
+        const status = await sendPush(row, {
+          title: `🔄 ${row.label}: змінилась черга`,
+          body: `Тепер черга ${short(value)} (була ${short(row.groups)}). Сповіщення надсилаємо вже за новою.`,
+          tag: 'queue-' + row.place_id, url: './?p=' + row.place_id,
+        }, vapid, { ttl: 12 * 3600, urgency: 'normal' });
+        if (status >= 200 && status < 300) result.notified++;
+        else if (status === 404 || status === 410) await db.prepare('DELETE FROM watches WHERE endpoint = ?').bind(row.endpoint).run();
+      } catch (err) { console.warn('recheck push', err.message); }
+    }
+  }
+  return result;
+}
+
+/** GET /streets?q= → { streets: [...] } — підказки для вулиць, яких немає в довіднику. */
+async function handleStreets(request, env, url) {
+  const list = await yasno('/streets', { query: param(url, 'q', 80, 2) });
+  return { streets: [...new Set(list.map(x => x.value))].slice(0, 20) };
+}
+
+/** GET /houses?street=&q= → { houses: [...] } — номери будинків вулиці (вводи об'єднано). */
+async function handleHouses(request, env, url) {
+  const street = await findStreet(param(url, 'street', 120));
+  if (!street) return { houses: [] };
+  const list = await yasno('/houses', { streetId: street.id, query: param(url, 'q', 40, 0) });
+  const houses = [...new Set(list.map(x => houseBase(x.value)))];
+  return { houses: houses.sort((a, b) => a.localeCompare(b, 'uk', { numeric: true })) };
 }
 
 /* ---------- розсилка за розкладом ---------- */

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --no-warnings test/webpush.test.mjs && node --no-warnings test/notify.test.mjs && node --no-warnings test/sync.test.mjs",
+    "test": "node --no-warnings test/webpush.test.mjs && node --no-warnings test/notify.test.mjs && node --no-warnings test/sync.test.mjs && node --no-warnings test/lookup.test.mjs && node --no-warnings test/recheck.test.mjs",
     "dev": "wrangler dev --test-scheduled",
     "deploy": "wrangler deploy",
     "codes": "node scripts/codes.mjs"

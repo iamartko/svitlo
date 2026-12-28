@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.34.0'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.35.0'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -121,15 +121,29 @@ function normalizeHouse(s) {
 
 /**
  * Текстове поле з випадаючими підказками.
- * search(value) → масив рядків-підказок, або null, щоб сховати список.
+ * search(value) → масив рядків-підказок, null, щоб сховати список, або Promise з масивом (пошук на сервері).
  */
 function attachAutocomplete({ input, list, search, onPick, emptyText }) {
   let active = -1;
-  const close = () => { list.hidden = true; active = -1; };
+  let seq = 0; // відповіді сервера на застарілий текст ігноруємо
+  const close = () => { seq++; list.hidden = true; active = -1; };
   const options = () => [...list.querySelectorAll('li[role="option"]')];
 
   function render() {
+    const my = ++seq;
     const items = search(input.value);
+    if (items && typeof items.then === 'function') {
+      list.replaceChildren(el('li', { class: 'empty' }, 'Шукаємо…'));
+      active = -1;
+      list.hidden = false;
+      items.then(res => { if (my === seq) show(res); })
+        .catch(() => { if (my === seq) show([], 'Не вдалося знайти: перевірте інтернет і спробуйте ще раз.'); });
+      return;
+    }
+    show(items);
+  }
+
+  function show(items, empty = emptyText) {
     list.replaceChildren();
     active = -1;
     if (!items) { list.hidden = true; return; }
@@ -138,7 +152,7 @@ function attachAutocomplete({ input, list, search, onPick, emptyText }) {
       li.addEventListener('mousedown', e => { e.preventDefault(); onPick(text); });
       list.append(li);
     }
-    if (!items.length) list.append(el('li', { class: 'empty' }, emptyText));
+    if (!items.length) list.append(el('li', { class: 'empty' }, empty));
     list.hidden = false;
   }
 
@@ -236,6 +250,77 @@ function renderThemeSwitches() {
 
 darkQuery.addEventListener?.('change', () => { if (currentTheme() === 'auto') applyTheme('auto'); });
 
+/* ---------- актуальна черга (YASNO через наш сервер) ---------- */
+// Довідник адрес застаріває: ДТЕК переводить будинки в інші черги. Тому чергу щоразу уточнюємо на сервері
+// (worker/ → публічний API YASNO), а довідник лишається для підказок і на випадок, коли сервер недоступний.
+
+const RECHECK_MS = 60 * 60 * 1000;           // збережені адреси перевіряємо щогодини (YASNO кешуємо на годину)
+const RECHECK_RETRY_MS = 10 * 60 * 1000;     // після невдалої спроби — не частіше ніж раз на 10 хв
+const LOOKUP_TIMEOUT_MS = 6000;
+
+function liveLookupAvailable() { return Boolean(PUSH_API); }
+
+async function lookupApi(path, params) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), LOOKUP_TIMEOUT_MS);
+  try {
+    const res = await fetch(pushApi(path) + '?' + new URLSearchParams(params), { signal: ctrl.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Актуальні черги адреси або null, якщо YASNO її не знає. Кидає помилку, якщо сервер недоступний. */
+async function liveGroups(street, house) {
+  const { groups } = await lookupApi('/lookup', { street, house });
+  const list = Array.isArray(groups) ? groups.map(normalizeGroup).filter(Boolean) : [];
+  return list.length ? [...new Set(list)].sort(compareGroups) : null;
+}
+
+/** Пауза перед запитом до сервера, поки людина друкує; якщо текст змінився — запит не потрібен. */
+function debounced(input, value, fn) {
+  return new Promise(r => setTimeout(r, 350)).then(() => (input.value === value ? fn() : []));
+}
+
+const sameGroups = (a, b) => a.join() === b.join();
+const groupsText = groups => groups.map(shortGroup).join(', ');
+
+let recheckRunning = false;
+let recheckAttemptAt = 0;
+let queueChangeMsg = null; // показати на головному екрані, якщо зміну знайшли, поки був відкритий інший
+
+/** Щогодини (при відкритті, поверненні з фону й поки сайт відкритий) уточнює черги збережених адрес. */
+async function recheckPlaces() {
+  if (!liveLookupAvailable() || recheckRunning || Date.now() - recheckAttemptAt < RECHECK_RETRY_MS) return;
+  const due = places.filter(p => p.street && p.house && !(Date.now() - (p.checkedAt || 0) < RECHECK_MS));
+  if (!due.length) return;
+  recheckRunning = true;
+  recheckAttemptAt = Date.now();
+  const changes = [];
+  try {
+    for (const p of due) {
+      let groups;
+      try { groups = await liveGroups(p.street, p.house); } catch { continue; } // немає зв'язку — наступного разу
+      if (!places.includes(p)) continue; // адресу вже видалили
+      p.checkedAt = Date.now();
+      if (groups && !sameGroups(groups, p.groups)) {
+        changes.push({ place: p, from: p.groups });
+        p.groups = groups;
+      }
+    }
+  } finally {
+    recheckRunning = false;
+  }
+  savePlaces();
+  if (!changes.length) return;
+  if (changes.some(c => c.place.notify)) syncPushQuietly();
+  const msg = changes.map(c => `Черга адреси «${placeLabel(c.place)}» змінилась: ${groupsText(c.from)} → ${groupsText(c.place.groups)}.`).join(' ')
+    + ' Графік' + (changes.some(c => c.place.notify) ? ' і сповіщення' : '') + ' оновлено.';
+  if ($('#now')) { renderMain(); showNotifyMsg(msg, true); } else queueChangeMsg = msg;
+}
+
 /* ---------- saved places ---------- */
 
 function loadPlaces() {
@@ -325,8 +410,13 @@ function addOrUpdatePlace(entry, editId) {
       ? p.street === entry.street && p.house === entry.house
       : !p.street && p.groups.join() === entry.groups.join());
     if (dup) {
+      // Черга з довідника (не уточнена) не перезаписує вже уточнену.
+      const regroup = (entry.checkedAt || !dup.checkedAt) && !sameGroups(dup.groups, entry.groups);
       if (entry.name) dup.name = entry.name;
-      if (entry.name && dup.notify) syncPushQuietly();
+      if (regroup) dup.groups = entry.groups;
+      if (entry.checkedAt) dup.checkedAt = entry.checkedAt;
+      const regrouped = regroup;
+      if ((entry.name || regrouped) && dup.notify) syncPushQuietly();
       activeId = dup.id;
     } else {
       const id = newId();
@@ -501,11 +591,19 @@ async function showSetup(opts = { mode: 'add' }) {
       const sb = core(directory._norm[b]).startsWith(tokens[0]) ? 0 : 1;
       return sa - sb || directory._names[a].localeCompare(directory._names[b], 'uk');
     });
-    return found.slice(0, 40).map(i => directory._names[i]);
+    if (found.length || q.length < 3 || !liveLookupAvailable()) return found.slice(0, 40).map(i => directory._names[i]);
+    // Вулиці немає в довіднику (нова або перейменована) — шукаємо в YASNO.
+    return debounced(streetInput, value, () => lookupApi('/streets', { q: value.trim() }).then(r => r.streets || []));
+  }
+
+  function remoteHouses(value) {
+    const street = pickedStreet;
+    return debounced(houseInput, value, () => lookupApi('/houses', { street, q: value.trim() }).then(r => r.houses || []));
   }
 
   function searchHouses(value) {
     const q = normalizeHouse(value);
+    if (!houses.length) return liveLookupAvailable() ? remoteHouses(value) : []; // вулиця лише з YASNO
     if (!q) return houses.slice(0, 600);
     const starts = [];
     const contains = [];
@@ -514,18 +612,50 @@ async function showSetup(opts = { mode: 'add' }) {
       if (n.startsWith(q)) starts.push(h);
       else if (n.includes(q)) contains.push(h);
     }
+    if (!starts.length && !contains.length && liveLookupAvailable()) return remoteHouses(value); // будинку немає в довіднику
     return [...starts, ...contains].slice(0, 600);
   }
 
-  function showResult(house) {
-    const raw = directory.streets[pickedStreet]?.[house];
+  function directoryGroups(street, house) {
+    const raw = directory.streets[street]?.[house];
     const idx = Array.isArray(raw) ? raw : (raw === undefined || raw === null ? [] : [raw]);
-    const groups = idx.map(i => directory.groups[i]).filter(Boolean);
+    return idx.map(i => directory.groups[i]).filter(Boolean);
+  }
+
+  // Спершу показуємо чергу з довідника, потім уточнюємо на сервері (довідник міг застаріти).
+  let lookupSeq = 0;
+  let pendingLookup = null;
+  function showResult(house) {
+    const street = pickedStreet;
+    const local = directoryGroups(street, house);
+    const my = ++lookupSeq;
+    renderResult(street, house, local, liveLookupAvailable() ? 'checking' : 'final');
+    if (!liveLookupAvailable()) return;
+    // Пауза: поки номер друкують («1» → «12» → «123»), проміжні номери на сервері не перевіряємо.
+    pendingLookup = new Promise(r => setTimeout(r, 300))
+      .then(() => (my === lookupSeq ? liveGroups(street, house) : null))
+      .then(groups => {
+        if (my !== lookupSeq) return;
+        if (groups) renderResult(street, house, groups, 'final', local, Date.now());
+        else renderResult(street, house, local, 'final');
+      })
+      .catch(() => { if (my === lookupSeq) renderResult(street, house, local, 'final'); })
+      .finally(() => { if (my === lookupSeq) pendingLookup = null; });
+  }
+
+  function renderResult(street, house, groups, state, local = groups, checkedAt = 0) {
     result.hidden = false;
     if (groups.length) {
-      result.textContent = (groups.length > 1 ? 'Черги: ' : 'Черга: ') + groups.map(shortGroup).join(', ');
-      chosen = { street: pickedStreet, house, groups };
+      let text = (groups.length > 1 ? 'Черги: ' : 'Черга: ') + groupsText(groups);
+      if (state === 'checking') text += ' · уточнюємо…';
+      else if (checkedAt && local.length && !sameGroups(local, groups)) text += ` (оновлено; у довіднику — ${groupsText(local)})`;
+      result.textContent = text;
+      chosen = { street, house, groups, ...(checkedAt ? { checkedAt } : {}) };
       saveBtn.disabled = false;
+    } else if (state === 'checking') {
+      result.textContent = 'Уточнюємо чергу…';
+      chosen = null;
+      saveBtn.disabled = true;
     } else {
       result.textContent = 'Для цієї адреси черга не вказана. Оберіть її вручну нижче.';
       chosen = null;
@@ -535,6 +665,8 @@ async function showSetup(opts = { mode: 'add' }) {
   }
 
   function clearResult() {
+    lookupSeq++;
+    pendingLookup = null;
     chosen = null;
     result.hidden = true;
     // Зберегти без адреси можна лише назву «ручної» черги (адреса без вулиці), поки вулицю не почали змінювати.
@@ -557,11 +689,12 @@ async function showSetup(opts = { mode: 'add' }) {
     streetAc.close();
     houses = Object.keys(directory.streets[name] || {}).sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }));
     houseByNorm = new Map(houses.map(h => [normalizeHouse(h), h]));
+    const remote = !houses.length && liveLookupAvailable(); // вулиця з YASNO: номери підкаже сервер
     houseInput.value = '';
-    houseInput.disabled = !houses.length;
-    houseInput.placeholder = houses.length ? 'Номер будинку, наприклад 12' : 'Немає будинків';
+    houseInput.disabled = !houses.length && !remote;
+    houseInput.placeholder = houses.length || remote ? 'Номер будинку, наприклад 12' : 'Немає будинків';
     clearResult();
-    if (houses.length && focusHouse) houseInput.focus();
+    if ((houses.length || remote) && focusHouse) houseInput.focus();
   }
 
   function pickHouse(house) {
@@ -606,13 +739,20 @@ async function showSetup(opts = { mode: 'add' }) {
   });
 
   // Редагування: підставити поточну адресу.
-  if (editing?.street && directory.streets[editing.street]) {
+  if (editing?.street) {
     pickStreet(editing.street, false);
-    if (houseByNorm.has(normalizeHouse(editing.house))) pickHouse(editing.house);
+    const match = houseByNorm.get(normalizeHouse(editing.house));
+    houseInput.value = match || editing.house;
+    showResult(match || editing.house);
   }
   if (editing) saveBtn.disabled = false;
 
-  saveBtn.addEventListener('click', () => {
+  saveBtn.addEventListener('click', async () => {
+    if (pendingLookup) { // дочекатися уточненої черги (не довше за тайм-аут запиту)
+      saveBtn.disabled = true;
+      await pendingLookup.catch(() => {});
+      saveBtn.disabled = false;
+    }
     const name = nameInput.value.trim();
     if (chosen) {
       addOrUpdatePlace({ name, ...chosen }, editing?.id);
@@ -686,7 +826,10 @@ async function syncPush({ confirm, subscription } = {}) {
   try {
     const sub = subscription || await (await pushRegistration()).pushManager.getSubscription();
     if (!sub) { localStorage.removeItem(LS_PUSH_PENDING); return null; } // підписки немає — на сервері нема що оновлювати
-    const watched = places.filter(p => p.notify).map(p => ({ id: p.id, label: notifyLabel(p), groups: p.groups }));
+    // Вулиця й будинок — щоб сервер сам щогодини звіряв чергу з YASNO, навіть коли сайт не відкривають.
+    const watched = places.filter(p => p.notify).map(p => ({
+      id: p.id, label: notifyLabel(p), groups: p.groups, ...(p.street && p.house ? { street: p.street, house: p.house } : {}),
+    }));
     const res = await fetch(pushApi('/sync'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -901,6 +1044,7 @@ function showMain() {
   setupInstall();
   renderMain();
   startCycle();
+  if (queueChangeMsg) { showNotifyMsg(queueChangeMsg, true); queueChangeMsg = null; }
 }
 
 /* ---------- пропозиція встановити як додаток ---------- */
@@ -1437,6 +1581,7 @@ function stopCycle() {
 async function runCycle() {
   stopCycle();
   flushPendingPush();
+  recheckPlaces();
   await refresh();
   renderMain();
   startCycle();
@@ -1478,6 +1623,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { stopCycle(); return; }
   if (hiddenAt && Date.now() - hiddenAt >= RESUME_FIRST_MS) resumeOnFirstPlace();
   checkForUpdate();
+  recheckPlaces();
   runCycle();
 });
 
@@ -1547,6 +1693,7 @@ async function init() {
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
   }
   checkPushOnStart().catch(() => {});
+  recheckPlaces();
 }
 
 init();

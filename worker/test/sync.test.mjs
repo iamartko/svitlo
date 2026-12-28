@@ -52,6 +52,23 @@ res = await call({ subscription, places: [{ id: 'abc123', label: 'Домівка
 assert.equal((await res.json()).places, 2);
 const rows = sql.prepare('SELECT place_id, label, last_key FROM watches ORDER BY place_id').all();
 assert.deepEqual(rows.map(r => [r.place_id, r.label, r.last_key]), [['abc123', 'Домівка', '2026-12-27/38'], ['def456', 'Робота', null]]);
+// Вулиця й будинок зберігаються (для перевірки черги в YASNO); чергу, яку сервер щойно звірив, телефон не перезаписує.
+res = await call({ subscription, places: [{ id: 'abc123', label: 'Домівка', groups: ['GPV6.1'], street: 'просп. Берестейський', house: '123' }], code });
+assert.equal(res.status, 200);
+let row = sql.prepare("SELECT street, house, groups, checked_at FROM watches WHERE place_id = 'abc123'").get();
+assert.deepEqual([row.street, row.house, row.groups, row.checked_at], ['просп. Берестейський', '123', ',GPV6.1,', null]);
+sql.prepare("UPDATE watches SET groups = ',GPV1.1,', checked_at = ? WHERE place_id = 'abc123'").run(Date.now());
+await call({ subscription, places: [{ id: 'abc123', label: 'Домівка', groups: ['GPV6.1'], street: 'просп. Берестейський', house: '123' }], code });
+row = sql.prepare("SELECT groups, checked_at FROM watches WHERE place_id = 'abc123'").get();
+assert.equal(row.groups, ',GPV1.1,');                                   // свіжа черга сервера лишилась
+assert.ok(row.checked_at);
+await call({ subscription, places: [{ id: 'abc123', label: 'Домівка', groups: ['GPV2.1'], street: 'вул. Хрещатик', house: '22' }], code });
+row = sql.prepare("SELECT groups, checked_at, street FROM watches WHERE place_id = 'abc123'").get();
+assert.deepEqual([row.groups, row.checked_at, row.street], [',GPV2.1,', null, 'вул. Хрещатик']); // інша адреса — черга з телефона
+await call({ subscription, places: [{ id: 'abc123', label: 'Черга', groups: ['GPV2.1'], street: 'вул. Хрещатик' }], code });
+row = sql.prepare("SELECT street, house FROM watches WHERE place_id = 'abc123'").get();
+assert.deepEqual([row.street, row.house], [null, null]);               // без будинку адресу не зберігаємо
+
 res = await call({ subscription, places: [] }); // вимкнути можна й без коду
 assert.equal(res.status, 200);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM watches').get().n, 0);
