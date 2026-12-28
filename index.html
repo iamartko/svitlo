@@ -82,6 +82,24 @@
       <button id="shared-save" class="btn small">Додати до моїх адрес</button>
     </div>
 
+    <div id="install" class="install" hidden>
+      <img class="install-icon" src="icons/icon-192.png" alt="" width="36" height="36">
+      <div class="install-body">
+        <strong>Додайте на головний екран</strong>
+        <span id="install-text">Відкривається одним дотиком, як звичайний додаток.</span>
+      </div>
+      <button id="install-btn" class="btn small install-go" type="button">Встановити</button>
+      <button id="install-close" class="install-close" type="button" title="Не зараз" aria-label="Не зараз">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <ol id="install-ios" class="install-steps" hidden>
+        <li>Натисніть «Поділитися» <svg viewBox="0 0 24 24" width="18" height="18" aria-label="(квадрат зі стрілкою вгору)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M8 7l4-4 4 4"/><path d="M8 11H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-2"/></svg> у панелі браузера (у Safari на iOS 26 — спершу «⋯»).</li>
+        <li>Оберіть «На початковий екран» — прокрутіть список, якщо не видно одразу.</li>
+        <li>Натисніть «Додати» і відкривайте «Світло» з іконки.</li>
+        <li class="install-note">У доданому додатку адресу доведеться обрати ще раз: iPhone зберігає його дані окремо від браузера.</li>
+      </ol>
+    </div>
+
     <header class="top">
       <div>
         <div class="group-name" id="group-name"></div>

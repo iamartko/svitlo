@@ -447,3 +447,27 @@ a { color: inherit; }
 .day-summary .dot.on { background: var(--on); }
 .day-summary .dot.off { background: var(--off); }
 .day-summary .dot.maybe { background: var(--maybe); }
+
+/* пропозиція встановити як додаток */
+.install {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: 10px 6px 10px 12px; margin-bottom: 14px;
+}
+.install-icon { width: 36px; height: 36px; border-radius: 9px; flex: 0 0 auto; }
+.install-body { flex: 1 1 calc(100% - 100px); min-width: 0; padding-top: 1px; display: flex; flex-direction: column; gap: 2px; line-height: 1.25; }
+.install-body strong { font-size: 15px; }
+.install-body span { font-size: 13px; color: var(--muted); }
+.btn.install-go {
+  order: 4; margin-left: 46px; flex: 0 0 auto; white-space: nowrap; min-height: 40px; padding: 8px 14px; font-size: 15px;
+  background: var(--accent); border-color: var(--accent); color: #111827; font-weight: 700;
+}
+.install-close {
+  order: 3; flex: 0 0 auto; width: 40px; height: 40px; margin: -6px 0 -6px -4px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: none; color: var(--muted); cursor: pointer;
+}
+.install-steps { order: 5; flex: 1 0 100%; margin: 2px 6px 2px 0; padding: 10px 0 0 22px; border-top: 1px solid var(--border); font-size: 15px; line-height: 1.4; }
+.install-steps li + li { margin-top: 6px; }
+.install-steps svg { vertical-align: -3px; }
+.install-steps .install-note { list-style: none; margin-left: -22px; font-size: 13px; color: var(--muted); }

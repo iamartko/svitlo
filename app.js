@@ -17,6 +17,7 @@ const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої в�
 const LS_SCHEDULE = 'svitlo.schedule';
 const LS_CODE = 'svitlo.accessCode'; // код доступу до сповіщень (видається вручну)
 const LS_PUSH_PENDING = 'svitlo.pushPending'; // '1' — останню синхронізацію сповіщень із сервером не вдалося завершити
+const LS_INSTALL = 'svitlo.installDismissed'; // мітка часу «Не зараз» або 'installed'
 const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як у системі
 // Щохвилинна перевірка: запит із ревалідацією (304 без тіла, якщо дані не змінились; інакше ~7 КБ gzip).
 const REFRESH_MS = 60 * 1000;
@@ -855,8 +856,81 @@ function showMain() {
   $('#share').addEventListener('click', share);
   $('#backup').addEventListener('click', backup);
   setupMenu();
+  setupInstall();
   renderMain();
   startCycle();
+}
+
+/* ---------- пропозиція встановити як додаток ---------- */
+
+const INSTALL_SNOOZE_MS = 30 * 24 * 60 * 60 * 1000; // після «Не зараз» не показуємо місяць
+let installPrompt = null; // відкладена системна пропозиція Chrome / Android
+
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); // замість міні-панелі Chrome показуємо власний банер
+  installPrompt = e;
+  renderInstall();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  localStorage.setItem(LS_INSTALL, 'installed');
+  renderInstall();
+});
+
+function installMode() {
+  if (isStandalone) return null;
+  const v = localStorage.getItem(LS_INSTALL);
+  if (v === 'installed' || (v && Date.now() - Number(v) < INSTALL_SNOOZE_MS)) return null;
+  if (installPrompt && window.matchMedia('(pointer: coarse)').matches) return 'prompt';
+  if (isIos) return 'ios'; // на iOS системної пропозиції немає — показуємо інструкцію
+  return null;
+}
+
+function renderInstall() {
+  const box = $('#install');
+  if (!box) return;
+  const mode = installMode();
+  box.hidden = !mode;
+  if (!mode) return;
+  const btn = $('#install-btn');
+  const steps = $('#install-ios');
+  if (mode === 'ios') {
+    btn.textContent = steps.hidden ? 'Як додати' : 'Сховати';
+    btn.setAttribute('aria-expanded', String(!steps.hidden));
+    btn.setAttribute('aria-controls', 'install-ios');
+    $('#install-text').textContent = pushConfigured() && accessCode()
+      ? 'Відкривається як додаток. Сповіщення на iPhone працюють лише так.'
+      : 'Відкривається одним дотиком, як звичайний додаток.';
+  } else {
+    steps.hidden = true;
+    btn.textContent = 'Встановити';
+    btn.removeAttribute('aria-expanded');
+    btn.removeAttribute('aria-controls');
+  }
+}
+
+async function onInstallClick() {
+  if (installPrompt) {
+    const prompt = installPrompt;
+    installPrompt = null; // одну подію можна показати лише раз
+    prompt.prompt();
+    const choice = await prompt.userChoice.catch(() => null);
+    if (choice?.outcome === 'dismissed') localStorage.setItem(LS_INSTALL, String(Date.now()));
+    renderInstall();
+    return;
+  }
+  const steps = $('#install-ios');
+  steps.hidden = !steps.hidden;
+  renderInstall();
+}
+
+function setupInstall() {
+  $('#install-btn').addEventListener('click', onInstallClick);
+  $('#install-close').addEventListener('click', () => {
+    localStorage.setItem(LS_INSTALL, String(Date.now()));
+    renderInstall();
+  });
+  renderInstall();
 }
 
 /** Меню «⋯» біля адреси: поділитися, змінити, резервна копія, видалити. */

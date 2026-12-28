@@ -1,5 +1,5 @@
 // Офлайн-кеш оболонки сторінки. Дані графіка кешуються в localStorage (app.js).
-const CACHE = 'svitlo-v26';
+const CACHE = 'svitlo-v27';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
