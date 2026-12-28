@@ -961,10 +961,12 @@ function renderMain() {
 
   $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(ctx.now.ymd), kindBadge(today.kind));
   renderTimeline($('#today'), today, ctx.nowMinutes);
+  renderDaySummary($('#today-summary'), today);
   renderPeriods($('#today-list'), today, Math.floor(ctx.nowMinutes / 30));
 
   $('#tomorrow-title').replaceChildren('Завтра, ' + formatDayTitle(ctx.tomorrowYmd), kindBadge(tomorrow.kind));
   renderTimeline($('#tomorrow'), tomorrow, null);
+  renderDaySummary($('#tomorrow-summary'), tomorrow);
   renderPeriods($('#tomorrow-list'), tomorrow, null);
 
   const attention = schedule?.attention?.text;
@@ -1079,6 +1081,29 @@ function renderTimeline(container, day, nowMinutes) {
   for (const h of ['00', '06', '12', '18', '24']) scale.append(el('span', {}, h));
   if (container.nextElementSibling?.classList.contains('timeline-scale')) container.nextElementSibling.replaceWith(scale);
   else container.after(scale);
+}
+
+/** 17 → «8 год 30 хв»: кількість пів-годинних слотів у години й хвилини. */
+function formatDuration(slots) {
+  const h = Math.floor(slots / 2), m = (slots % 2) * 30;
+  return [h ? h + ' год' : '', m ? m + ' хв' : ''].filter(Boolean).join(' ') || '0 год';
+}
+
+/** Підсумок за добу: скільки годин світло є, скільки немає (і скільки можливих відключень, якщо є). */
+function renderDaySummary(box, day) {
+  if (!box) return;
+  const count = s => day.slots.filter(x => x === s).length;
+  const on = count('on'), off = count('off'), maybe = count('maybe');
+  box.hidden = day.kind === 'none' || on + off + maybe === 0;
+  if (box.hidden) { box.replaceChildren(); return; }
+  const item = (state, label, n) => {
+    const span = el('span', { class: 'sum-item' });
+    span.append(el('span', { class: 'dot ' + state }), label + ' ', el('b', {}, formatDuration(n)));
+    return span;
+  };
+  const items = [item('on', 'Світло є', on), item('off', 'Немає', off)];
+  if (maybe) items.push(item('maybe', 'Можливо', maybe));
+  box.replaceChildren(...items);
 }
 
 const PERIOD_LABEL = { on: 'світло є', off: 'світла немає', maybe: 'можливе відключення', none: 'графік не опубліковано' };

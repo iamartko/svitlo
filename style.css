@@ -435,3 +435,15 @@ a { color: inherit; }
 .manual select { margin: 6px 0 0; }
 .manual .btn.primary { margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) { .manual summary::before { transition: none; } }
+
+/* day summary under the timeline: hours with / without power */
+.day-summary {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: 12px; font-size: 13px; color: var(--muted);
+}
+.day-summary .sum-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.day-summary .dot { width: 8px; height: 8px; }
+.day-summary b { color: var(--text); font-variant-numeric: tabular-nums; }
+.day-summary .dot.on { background: var(--on); }
+.day-summary .dot.off { background: var(--off); }
+.day-summary .dot.maybe { background: var(--maybe); }
