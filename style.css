@@ -262,7 +262,7 @@ a { color: inherit; }
 .banner { background: var(--banner-bg); color: var(--banner-text); border-color: var(--banner-border); }
 
 /* theme switch */
-.theme-switch {
+.theme-switch, .start-switch {
   display: inline-flex;
   gap: 4px;
   padding: 4px;
@@ -271,7 +271,7 @@ a { color: inherit; }
   background: var(--card);
   margin: 10px auto 4px;
 }
-.theme-switch button {
+.theme-switch button, .start-switch button {
   font: inherit;
   font-size: 15px;
   border: 0;
@@ -281,8 +281,11 @@ a { color: inherit; }
   border-radius: 999px;
   cursor: pointer;
 }
-.theme-switch button[aria-pressed="true"] { background: var(--text); color: var(--card); font-weight: 700; }
+.theme-switch button[aria-pressed="true"], .start-switch button[aria-pressed="true"] { background: var(--text); color: var(--card); font-weight: 700; }
 .theme-row { text-align: center; }
+.start-pref { margin-top: 14px; }
+.start-pref > span { display: block; }
+.start-pref .start-switch { margin-top: 6px; }
 
 /* icon buttons (edit / delete) */
 .icon-btn {

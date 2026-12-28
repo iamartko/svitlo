@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { dueBoundary, describeChange, runNotifications, hashCode } from '../src/index.js';
+import { dueBoundary, nowBoundary, describeChange, runNotifications, hashCode } from '../src/index.js';
 import { bytesToB64u } from '../src/webpush.js';
 
 /* --- мінімальна імітація D1 --- */
@@ -29,12 +29,25 @@ assert.equal(dueBoundary(kyiv(18, 29)), null);
 assert.equal(dueBoundary(kyiv(23, 30)).key, '2026-12-28/00');      // 00:00 завтра
 console.log('dueBoundary: OK');
 
+// nowBoundary — межа, яка щойно настала
+assert.equal(nowBoundary(kyiv(19, 0)).key, '2026-12-27/38/now');
+assert.equal(nowBoundary(kyiv(19, 0)).ttl, 600);
+assert.equal(nowBoundary(kyiv(19, 9)).key, '2026-12-27/38/now');
+assert.equal(nowBoundary(kyiv(19, 10)), null);
+assert.equal(nowBoundary(kyiv(18, 59)), null);
+const midnight = nowBoundary(kyiv(0, 5));                            // 00:00 — рахуємо від учорашнього дня
+assert.deepEqual([midnight.key, midnight.k, midnight.day.ymd, midnight.day.weekday], ['2026-12-27/00/now', 48, '2026-12-26', 6]);
+console.log('nowBoundary: OK');
+
 // describeChange
 const s = [...Array(36).fill('on'), ...Array(6).fill('off'), ...Array(54).fill('on')]; // off 18:00–21:00
 assert.match(describeChange(s, 36, 'Дім', false).title, /о 18:00 вимкнуть світло/);
 assert.match(describeChange(s, 36, 'Дім', false).body, /до 21:00/);
 assert.match(describeChange(s, 42, 'Дім', false).title, /о 21:00 має з'явитися світло/);
 assert.equal(describeChange(s, 37, 'Дім', false), null);
+assert.equal(describeChange(s, 36, 'Дім', false, 'now').title, '🔌 Дім: зараз мають вимкнути світло');
+assert.equal(describeChange(s, 42, 'Дім', false, 'now').title, "💡 Дім: зараз має з'явитися світло");
+assert.equal(describeChange(s, 36, 'Дім', false, 'now').body, describeChange(s, 36, 'Дім', false).body);
 assert.equal(describeChange(['none', 'off'], 1, 'Дім', false), null);
 console.log('describeChange: OK');
 
@@ -71,28 +84,41 @@ insert.run('https://fcm.googleapis.com/fcm/send/e', p256dh, auth, 'home5', 'Ві
 insert.run('https://fcm.googleapis.com/fcm/send/f', p256dh, auth, 'home6', 'Без коду', ',GPV6.1,', null);
 const marked = () => env.DB.sql.prepare('SELECT COUNT(*) AS n FROM watches WHERE last_key IS NOT NULL').get().n;
 
+const counts = x => [x.checked, x.sent, x.quiet, x.pending];
+// 18:30: «зараз» для 18:30 — змін немає; «за 30 хв» для 19:00 — вимкнення у трьох адрес.
 let r = await runNotifications(env, kyiv(18, 30), fetchSchedule);
-assert.deepEqual([r.checked, r.sent, r.quiet, r.pending], [4, 2, 1, 1]); // відкликаний код і рядок без коду пропущено; ліміт 2
+assert.deepEqual(counts(r.now), [4, 0, 4, 0]);
+assert.deepEqual(counts(r.lead), [4, 2, 1, 1]);                      // відкликаний код і рядок без коду пропущено; ліміт 2
 assert.equal(marked(), 2);                                            // записано лише тих, кому надіслали
 assert.equal(pushes[0].ttl, '1800');
 assert.match(pushes[0].auth, /^vapid t=.+, k=/);
 r = await runNotifications(env, kyiv(18, 31), fetchSchedule);
-assert.deepEqual([r.checked, r.sent, r.quiet, r.pending], [2, 1, 1, 0]); // дослали решту; «Мама» без змін — перевірена ще раз
+assert.equal(r.now.skipped, 'done');
+assert.deepEqual(counts(r.lead), [2, 1, 1, 0]);                      // дослали решту; «Мама» без змін — перевірена ще раз
 r = await runNotifications(env, kyiv(18, 32), fetchSchedule);
-assert.equal(r.skipped, 'done');                                     // подію закрито, таблицю не скануємо
+assert.deepEqual([r.now.skipped, r.lead.skipped], ['done', 'done']); // події закрито, таблицю не скануємо
 assert.equal(pushes.length, 3);
 
-// Наступна межа 19:30 — змін немає, тихо.
+// 19:00: «зараз» про вимкнення (ліміт 2, третій — наступної хвилини); «за 30 хв» для 19:30 — тихо.
+const nowMarked = () => env.DB.sql.prepare('SELECT COUNT(*) AS n FROM watches WHERE last_now_key IS NOT NULL').get().n;
+const leadBefore = marked();
 r = await runNotifications(env, kyiv(19, 0), fetchSchedule);
-const before = marked();
-assert.deepEqual([r.sent, r.quiet], [0, 4]);
-assert.equal(marked(), before);                                      // без змін — жодного запису в watches
-// 21:00 — світло повертається (за 30 хв, о 20:30).
+assert.deepEqual(counts(r.now), [4, 2, 1, 1]);
+assert.deepEqual(counts(r.lead), [4, 0, 4, 0]);
+assert.equal(pushes.at(-1).ttl, '600');
+assert.equal(nowMarked(), 2);
+assert.equal(marked(), leadBefore);                                  // позначки попередження не зачеплено
+r = await runNotifications(env, kyiv(19, 1), fetchSchedule);
+assert.deepEqual(counts(r.now), [2, 1, 1, 0]);
+assert.equal(r.lead.skipped, 'done');
+// 21:00 — світло повертається (попередження о 20:30).
 r = await runNotifications(env, kyiv(20, 30), fetchSchedule);
-assert.equal(r.sent, 2); // MAX_SENDS=2, третій — pending
+assert.equal(r.now.sent, 0);
+assert.equal(r.lead.sent, 2); // MAX_SENDS=2, третій — pending
 // Підписка зникла (410) — рядки видаляються.
 globalThis.fetch = async () => new Response(null, { status: 410 });
 r = await runNotifications(env, kyiv(20, 31), fetchSchedule);
-assert.equal(r.removed, 1);
+assert.equal(r.lead.removed, 1);
 assert.equal(env.DB.sql.prepare('SELECT COUNT(*) AS n FROM watches').get().n, 5);
+assert.equal((await runNotifications(env, kyiv(20, 15), fetchSchedule)).skipped, 'outside window');
 console.log('runNotifications: OK');

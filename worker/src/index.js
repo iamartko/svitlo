@@ -1,6 +1,6 @@
-// svitlo-push: сповіщення за 30 хв до зміни стану світла для адрес із сайту «Світло».
+// svitlo-push: сповіщення за 30 хв до зміни стану світла і в момент зміни для адрес із сайту «Світло».
 //   fetch     — POST /code: перевірка коду доступу; POST /sync: підписка браузера і список адрес зі сповіщеннями.
-//   scheduled — щохвилини у вікні перед межею півгодини рахує, кому змінюється стан, і надсилає Web Push.
+//   scheduled — у хвилини біля межі півгодини рахує, кому змінюється стан (за 30 хв і щойно), і надсилає Web Push.
 import { importVapidKey, sendPush, b64uToBytes } from './webpush.js';
 import { kyivParts, addDaysYmd, slotTime, indexFacts, daySchedule, worstState } from './schedule.js';
 
@@ -144,7 +144,7 @@ async function handleSync(request, env) {
     const vapid = await vapidFromEnv(env);
     result.confirm = await sendPush(
       { endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth },
-      { title: `🔔 ${confirm.label}: сповіщення увімкнено`, body: 'Попередимо за 30 хвилин до вимкнення і до появи світла.', tag: 'confirm-' + confirm.id, url: './?p=' + confirm.id },
+      { title: `🔔 ${confirm.label}: сповіщення увімкнено`, body: 'Попередимо за 30 хвилин до вимкнення і появи світла та ще раз у момент зміни.', tag: 'confirm-' + confirm.id, url: './?p=' + confirm.id },
       vapid, { ttl: 600, urgency: 'normal' },
     );
   }
@@ -157,73 +157,122 @@ async function vapidFromEnv(env) {
 }
 
 /* ---------- розсилка за розкладом ---------- */
+// Дві події на кожну межу півгодини: «за 30 хв» (lead) і «зараз» (now). Кожна має власний ключ у runs
+// і власну колонку в watches, бо в одну хвилину збігаються «зараз» для xx:00 і «за 30 хв» для xx:30.
 
-/** Межа півгодини, про яку саме час попереджати, або null. Межа k — початок слота k (0..48, 48 = 00:00 завтра). */
+const LAST_COLUMN = { lead: 'last_key', now: 'last_now_key' };
+const yesterdayWeekday = w => (w + 5) % 7 + 1;
+const slotKey = (ymd, k) => `${ymd}/${String(k).padStart(2, '0')}`;
+
+/**
+ * Межа, про яку час попередити за 30 хв, або null. k — індекс слота в парі днів [day, day+1]
+ * (0..48, 48 = 00:00 наступного дня).
+ */
 export function dueBoundary(now) {
   const p = kyivParts(now);
   const nowMin = p.hour * 60 + p.minute;
   const k = Math.floor((nowMin + LEAD_MIN) / 30);
   const minutesUntil = k * 30 - nowMin;
   if (minutesUntil <= LEAD_MIN - CATCH_UP_MIN || minutesUntil > LEAD_MIN) return null;
-  const tomorrowYmd = addDaysYmd(p.ymd, 1);
-  const eventYmd = k >= 48 ? tomorrowYmd : p.ymd;
-  return { k, minutesUntil, today: p, tomorrowYmd, key: `${eventYmd}/${String(k % 48).padStart(2, '0')}` };
+  const key = k >= 48 ? slotKey(addDaysYmd(p.ymd, 1), 0) : slotKey(p.ymd, k);
+  return { type: 'lead', k, day: { ymd: p.ymd, weekday: p.weekday }, ttl: minutesUntil * 60, key };
+}
+
+/** Межа, яка щойно настала (протягом CATCH_UP_MIN хв), — для сповіщення «зараз», або null. */
+export function nowBoundary(now) {
+  const p = kyivParts(now);
+  const nowMin = p.hour * 60 + p.minute;
+  const since = nowMin % 30;
+  if (since >= CATCH_UP_MIN) return null;
+  const slot = Math.floor(nowMin / 30);
+  const key = slotKey(p.ymd, slot) + '/now';
+  // Північ: попередній слот — останній учорашній, тож рахуємо від учорашнього дня (k = 48).
+  const day = slot === 0 ? { ymd: addDaysYmd(p.ymd, -1), weekday: yesterdayWeekday(p.weekday) } : { ymd: p.ymd, weekday: p.weekday };
+  return { type: 'now', k: slot === 0 ? 48 : slot, day, ttl: (CATCH_UP_MIN - since) * 60, key };
 }
 
 const EMOJI = { off: '🔌', on: '💡', maybe: '⚠️' };
 
-/** Текст сповіщення для зміни стану адреси на межі k, або null, якщо повідомляти нічого. */
-export function describeChange(states, k, label, approximate) {
+/**
+ * Текст сповіщення для зміни стану адреси на межі k, або null, якщо повідомляти нічого.
+ * mode 'lead' — «о 18:00 вимкнуть світло», 'now' — «зараз мають вимкнути світло».
+ */
+export function describeChange(states, k, label, approximate, mode = 'lead') {
   const before = states[k - 1], after = states[k];
   if (before === after || before === 'none' || after === 'none') return null;
   const at = slotTime(k);
+  const soon = mode === 'now';
   let end = k;
   while (end < states.length && states[end] === after) end++;
   const until = end >= states.length ? '' : slotTime(end);
   let title, body;
   if (after === 'off') {
-    title = `${label}: о ${at} вимкнуть світло`;
+    title = soon ? 'зараз мають вимкнути світло' : `о ${at} вимкнуть світло`;
     body = until ? `За графіком світла не буде до ${until}.` : 'За графіком ДТЕК.';
   } else if (after === 'on') {
-    title = `${label}: о ${at} має з'явитися світло`;
+    title = soon ? "зараз має з'явитися світло" : `о ${at} має з'явитися світло`;
     body = until ? `За графіком світло буде до ${until}.` : 'За графіком ДТЕК.';
   } else if (before === 'on') {
-    title = `${label}: о ${at} можливе відключення`;
+    title = soon ? 'зараз можливе відключення' : `о ${at} можливе відключення`;
     body = until ? `Можливе відключення до ${until}.` : 'За графіком ДТЕК.';
   } else {
-    title = `${label}: о ${at} світло може з'явитися`;
+    title = soon ? "зараз світло може з'явитися" : `о ${at} світло може з'явитися`;
     body = until ? `Можлива поява світла, орієнтовно до ${until} — можливі відключення.` : 'За графіком ДТЕК.';
   }
   if (approximate) body += ' Орієнтовно, за тижневим графіком.';
-  return { title: `${EMOJI[after]} ${title}`, body };
+  return { title: `${EMOJI[after]} ${label}: ${title}`, body };
 }
 
+/**
+ * Обидві події, які припадають на цю хвилину. Спершу «зараз» — воно швидше застаріває,
+ * тож при вичерпаному ліміті надсилань першим отримує місце.
+ */
 export async function runNotifications(env, now, fetchImpl = fetch) {
-  const due = dueBoundary(now);
-  if (!due) return { skipped: 'outside window' };
+  const events = [nowBoundary(now), dueBoundary(now)].filter(Boolean);
+  if (!events.length) return { skipped: 'outside window' };
+  let schedule = null;
+  const loadSchedule = async () => {
+    if (!schedule) {
+      const res = await fetchImpl(SCHEDULE_URL, { cf: { cacheTtl: 60 } });
+      if (!res.ok) throw new HttpError(502, 'schedule HTTP ' + res.status);
+      schedule = await res.json();
+    }
+    return schedule;
+  };
+  let budget = Number(env.MAX_SENDS) || 15; // безкоштовний тариф: не більше ~50 вихідних запитів на запуск
+  const result = {};
+  for (const ev of events) {
+    try {
+      const r = await runEvent(env, ev, budget, loadSchedule);
+      budget -= r.sent || 0;
+      result[ev.type] = r;
+    } catch (err) {
+      result[ev.type] = { error: err.message, key: ev.key };
+    }
+  }
+  return result;
+}
+
+async function runEvent(env, ev, budget, loadSchedule) {
   const db = env.DB;
-  if (await db.prepare('SELECT 1 FROM runs WHERE event_key = ?').bind(due.key).first()) return { skipped: 'done', key: due.key };
+  if (await db.prepare('SELECT 1 FROM runs WHERE event_key = ?').bind(ev.key).first()) return { skipped: 'done', key: ev.key };
+  const column = LAST_COLUMN[ev.type];
 
   // Лише адреси з дійсним (не відкликаним) кодом доступу.
   const rows = (await db.prepare(
     `SELECT w.rowid AS id, w.endpoint, w.p256dh, w.auth, w.place_id, w.label, w.groups
      FROM watches w JOIN codes c ON c.code_hash = w.code_hash AND c.revoked_at IS NULL
-     WHERE w.last_key IS NULL OR w.last_key <> ?`
-  ).bind(due.key).all()).results;
+     WHERE w.${column} IS NULL OR w.${column} <> ?`
+  ).bind(ev.key).all()).results;
 
-  let schedule = null;
-  if (rows.length) {
-    const res = await fetchImpl(SCHEDULE_URL, { cf: { cacheTtl: 60 } });
-    if (!res.ok) return { error: 'schedule HTTP ' + res.status, key: due.key };
-    schedule = await res.json();
-  }
+  const schedule = rows.length ? await loadSchedule() : null;
   const facts = schedule ? indexFacts(schedule) : {};
-  const tomorrowWeekday = due.today.weekday % 7 + 1;
+  const nextYmd = addDaysYmd(ev.day.ymd, 1), nextWeekday = ev.day.weekday % 7 + 1;
   const cache = new Map();
   const groupDays = g => {
     if (!cache.has(g)) {
-      const t = daySchedule(schedule, facts, due.today.ymd, due.today.weekday, g);
-      const m = daySchedule(schedule, facts, due.tomorrowYmd, tomorrowWeekday, g);
+      const t = daySchedule(schedule, facts, ev.day.ymd, ev.day.weekday, g);
+      const m = daySchedule(schedule, facts, nextYmd, nextWeekday, g);
       cache.set(g, { slots: [...t.slots, ...m.slots], kinds: [t.kind, m.kind] });
     }
     return cache.get(g);
@@ -235,13 +284,12 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
     const groups = row.groups.split(',').filter(Boolean);
     const days = groups.map(groupDays);
     const states = days[0].slots.map((_, i) => worstState(days.map(d => d.slots[i])));
-    const approximate = days.some(d => d.kinds[due.k >= 48 ? 1 : 0] === 'plan');
-    const msg = describeChange(states, due.k, row.label, approximate);
+    const approximate = days.some(d => d.kinds[ev.k >= 48 ? 1 : 0] === 'plan');
+    const msg = describeChange(states, ev.k, row.label, approximate, ev.type);
     if (msg) toSend.push({ row, msg }); else quiet++;
   }
 
-  const maxSends = Number(env.MAX_SENDS) || 15;
-  const batch = toSend.slice(0, maxSends);
+  const batch = toSend.slice(0, Math.max(0, budget));
   const sent = [], gone = new Set();
   let retry = toSend.length - batch.length;
   if (batch.length) {
@@ -249,8 +297,9 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
     for (let i = 0; i < batch.length; i += 6) { // не більше 6 одночасних з'єднань
       await Promise.all(batch.slice(i, i + 6).map(async ({ row, msg }) => {
         try {
+          // Той самий tag, що й у попередження: «зараз» замінює в шторці «за 30 хв», а не додається поруч.
           const status = await sendPush(row, { ...msg, tag: 'svitlo-' + row.place_id, url: './?p=' + row.place_id }, vapid,
-            { ttl: due.minutesUntil * 60, urgency: 'high' });
+            { ttl: ev.ttl, urgency: 'high' });
           if (status >= 200 && status < 300) sent.push(row.id);
           else if (status === 404 || status === 410) gone.add(row.endpoint);
           else { retry++; console.warn('push status', status, new URL(row.endpoint).hostname); }
@@ -265,16 +314,15 @@ export async function runNotifications(env, now, fetchImpl = fetch) {
   // У базу пишемо лише тих, кому надіслали: адреси без змін не позначаємо (економія записів D1).
   // Якщо частина лишилася на наступну хвилину, адреси без змін просто перевіряться ще раз.
   const stmts = [];
-  const done = sent;
-  for (let i = 0; i < done.length; i += 90) {
-    const chunk = done.slice(i, i + 90);
-    stmts.push(db.prepare(`UPDATE watches SET last_key = ? WHERE rowid IN (${chunk.map(() => '?').join(',')})`).bind(due.key, ...chunk));
+  for (let i = 0; i < sent.length; i += 90) {
+    const chunk = sent.slice(i, i + 90);
+    stmts.push(db.prepare(`UPDATE watches SET ${column} = ? WHERE rowid IN (${chunk.map(() => '?').join(',')})`).bind(ev.key, ...chunk));
   }
   for (const endpoint of gone) stmts.push(db.prepare('DELETE FROM watches WHERE endpoint = ?').bind(endpoint));
   if (retry === 0) {
-    stmts.push(db.prepare('INSERT OR IGNORE INTO runs (event_key, done_at) VALUES (?, ?)').bind(due.key, Date.now()));
+    stmts.push(db.prepare('INSERT OR IGNORE INTO runs (event_key, done_at) VALUES (?, ?)').bind(ev.key, Date.now()));
     stmts.push(db.prepare('DELETE FROM runs WHERE done_at < ?').bind(Date.now() - 3 * 86400000));
   }
   if (stmts.length) await db.batch(stmts);
-  return { key: due.key, checked: rows.length, sent: sent.length, quiet, removed: gone.size, pending: retry };
+  return { key: ev.key, checked: rows.length, sent: sent.length, quiet, removed: gone.size, pending: retry };
 }

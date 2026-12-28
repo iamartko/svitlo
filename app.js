@@ -18,11 +18,12 @@ const LS_SCHEDULE = 'svitlo.schedule';
 const LS_CODE = 'svitlo.accessCode'; // код доступу до сповіщень (видається вручну)
 const LS_PUSH_PENDING = 'svitlo.pushPending'; // '1' — останню синхронізацію сповіщень із сервером не вдалося завершити
 const LS_INSTALL = 'svitlo.installDismissed'; // мітка часу «Не зараз» або 'installed'
+const LS_START = 'svitlo.startPlace'; // 'first' — під час запуску відкривати першу адресу; відсутній = останню переглянуту
 const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як у системі
 // Щохвилинна перевірка: запит із ревалідацією (304 без тіла, якщо дані не змінились; інакше ~7 КБ gzip).
 const REFRESH_MS = 60 * 1000;
 
-// Push-сповіщення за 30 хв до зміни (сервер — worker/ на Cloudflare). Порожні значення = функцію вимкнено.
+// Push-сповіщення за 30 хв до зміни і в момент зміни (сервер — worker/ на Cloudflare). Порожні значення = функцію вимкнено.
 // VAPID_PUBLIC — публічний ключ сервера (не секрет: браузер передає його push-сервісу під час підписки).
 const PUSH_API = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://svitlo-push.iamartko.workers.dev';
 const VAPID_PUBLIC = 'BIgWSKz7F-C8_3Gi19iK2nxpg0VcOXeiulImH-wDWBDB6dQZ7L-wzJHlLZN4a-DpMrJ777TIF48rUEs25hwJuHs';
@@ -248,13 +249,51 @@ function loadPlaces() {
   }
   localStorage.removeItem(LS_LEGACY_SELECTION);
   activeId = localStorage.getItem(LS_ACTIVE);
-  if (!places.some(p => p.id === activeId)) activeId = places[0]?.id || null;
+  if (startMode() === 'first' || !places.some(p => p.id === activeId)) activeId = places[0]?.id || null;
 }
 
 function savePlaces() {
   localStorage.setItem(LS_PLACES, JSON.stringify(places));
   if (activeId) localStorage.setItem(LS_ACTIVE, activeId);
   else localStorage.removeItem(LS_ACTIVE);
+}
+
+/* ---------- яку адресу відкривати під час запуску ---------- */
+
+const START_MODES = [
+  { value: 'last', label: 'Останню' },
+  { value: 'first', label: 'Першу' },
+];
+const RESUME_FIRST_MS = 15 * 60 * 1000; // повернення з фону після такої паузи вважаємо новим відкриттям
+
+function startMode() {
+  return localStorage.getItem(LS_START) === 'first' ? 'first' : 'last';
+}
+
+function renderStartPref() {
+  const box = $('#start-pref');
+  if (!box) return;
+  box.hidden = places.length < 2; // з однією адресою вибирати нема з чого
+  const mode = startMode();
+  box.querySelector('.start-switch').replaceChildren(...START_MODES.map(m => {
+    const b = el('button', { type: 'button', 'aria-pressed': String(m.value === mode) }, m.label);
+    b.addEventListener('click', () => {
+      if (m.value === 'first') localStorage.setItem(LS_START, 'first');
+      else localStorage.removeItem(LS_START);
+      renderStartPref();
+    });
+    return b;
+  }));
+}
+
+/** Режим «першу адресу»: після довгої паузи у фоні повертаємо першу адресу (iPhone не перезапускає застосунок). */
+function resumeOnFirstPlace() {
+  if (startMode() !== 'first' || shared || !$('#now')) return;
+  const first = places[0];
+  if (!first || first.id === activeId) return;
+  activeId = first.id;
+  savePlaces();
+  showMain();
 }
 
 function currentPlace() {
@@ -734,7 +773,7 @@ async function toggleNotify() {
     savePlaces();
     renderNotifyButton(place);
     await syncPush({ confirm: place.id, subscription });
-    showNotifyMsg('Сповіщення увімкнено: попередимо за 30 хвилин до вимкнення і до появи світла.');
+    showNotifyMsg('Сповіщення увімкнено: попередимо за 30 хвилин до вимкнення і появи світла та ще раз у момент зміни.');
   } catch (err) {
     if (err.handled) return;
     place.notify = false;
@@ -757,7 +796,7 @@ function renderNotifyButton(place) {
   btn.hidden = !place || place.transient || !pushConfigured() || !accessCode() || (!pushSupported() && !isIos);
   const on = Boolean(place?.notify);
   btn.setAttribute('aria-pressed', String(on));
-  const label = on ? 'Сповіщення увімкнено — натисніть, щоб вимкнути' : 'Сповіщати за 30 хв до вимкнення і появи світла';
+  const label = on ? 'Сповіщення увімкнено — натисніть, щоб вимкнути' : 'Сповіщати про вимкнення і появу світла: за 30 хв і в момент зміни';
   btn.title = label;
   btn.setAttribute('aria-label', label);
 }
@@ -818,7 +857,7 @@ function setupAccessForm() {
       say('');
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      showNotifyMsg('Код прийнято. Біля адреси з’явився дзвіночок 🔔 — натисніть його, щоб увімкнути сповіщення за 30 хвилин.', true);
+      showNotifyMsg('Код прийнято. Біля адреси з’явився дзвіночок 🔔 — натисніть його, щоб увімкнути сповіщення.', true);
     } catch {
       say('Немає зв’язку із сервером. Спробуйте ще раз.');
     } finally {
@@ -833,6 +872,7 @@ function showMain() {
   nowLabelObserver?.disconnect(); // старі шкали зникають разом з екраном
   app.replaceChildren(document.getElementById('tpl-main').content.cloneNode(true));
   renderThemeSwitches();
+  renderStartPref();
 
   $('#change').addEventListener('click', () => {
     const p = currentPlace();
@@ -1429,10 +1469,13 @@ function updateCountdown() {
     : `Немає зв’язку · наступна спроба через ${secs} с`;
 }
 
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
   if (!$('#now')) return;
-  if (document.hidden) stopCycle();
-  else runCycle();
+  if (document.hidden) { stopCycle(); return; }
+  if (hiddenAt && Date.now() - hiddenAt >= RESUME_FIRST_MS) resumeOnFirstPlace();
+  runCycle();
 });
 
 async function init() {

@@ -106,7 +106,7 @@
         <div class="address" id="address"></div>
       </div>
       <div class="actions">
-        <button id="notify" class="icon-btn" type="button" aria-pressed="false" title="Сповіщати за 30 хв до вимкнення і появи світла" aria-label="Сповіщати за 30 хв до вимкнення і появи світла" hidden>
+        <button id="notify" class="icon-btn" type="button" aria-pressed="false" title="Сповіщати про вимкнення і появу світла: за 30 хв і в момент зміни" aria-label="Сповіщати про вимкнення і появу світла: за 30 хв і в момент зміни" hidden>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="bell" d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
         </button>
         <div class="menu-wrap">
@@ -195,6 +195,10 @@
           <button class="btn small" type="submit">Застосувати</button>
         </form>
         <p id="access-msg" class="access-msg" role="status" hidden></p>
+      </div>
+      <div id="start-pref" class="start-pref" hidden>
+        <span id="start-label">Під час запуску відкривати адресу</span>
+        <div class="start-switch" role="group" aria-labelledby="start-label"></div>
       </div>
       <div class="theme-switch" role="group" aria-label="Тема оформлення"></div>
     </footer>

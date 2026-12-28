@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS watches (
   place_id   TEXT NOT NULL,          -- id адреси в localStorage пристрою
   label      TEXT NOT NULL,          -- «Дім», «Робота» або назва вулиці
   groups     TEXT NOT NULL,          -- ',GPV6.1,' або ',GPV2.1,GPV20.1,'
-  last_key   TEXT,                   -- остання подія, про яку вже сповістили ('2026-12-27/38')
+  last_key   TEXT,                   -- остання межа, про яку вже попередили за 30 хв ('2026-12-27/38')
+  last_now_key TEXT,                 -- остання межа, про яку сповістили в момент зміни ('2026-12-27/38/now')
   code_hash  TEXT,                   -- SHA-256 коду доступу, з яким увімкнено сповіщення
   created_at INTEGER NOT NULL,
   PRIMARY KEY (endpoint, place_id)
