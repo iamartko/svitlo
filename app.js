@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.35.0'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.35.1'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -821,8 +821,20 @@ async function pushRegistration() {
     .then(() => navigator.serviceWorker.ready);
 }
 
-/** Надсилає серверу поточний список адрес зі сповіщеннями для цього пристрою. */
-async function syncPush({ confirm, subscription } = {}) {
+/**
+ * Надсилає серверу поточний список адрес зі сповіщеннями для цього пристрою.
+ * Запити йдуть строго по черзі: інакше старий список (напр. синхронізація під час запуску) міг дійти
+ * до сервера пізніше за новий (після оновлення черги) і перезаписати його. Кожен запит бере список у момент відправки.
+ */
+let syncChain = Promise.resolve();
+function syncPush(opts) {
+  const run = () => sendPushSync(opts);
+  const next = syncChain.then(run, run);
+  syncChain = next.catch(() => {});
+  return next;
+}
+
+async function sendPushSync({ confirm, subscription } = {}) {
   try {
     const sub = subscription || await (await pushRegistration()).pushManager.getSubscription();
     if (!sub) { localStorage.removeItem(LS_PUSH_PENDING); return null; } // підписки немає — на сервері нема що оновлювати
@@ -1636,13 +1648,21 @@ function checkForUpdate() {
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
 }
 
+// Не частіше ніж раз на 2 хв: одразу після публікації сервери Cloudflare якийсь час віддають то старий, то новий
+// sw.js, і кожна перевірка бачила «нову» версію — сторінка перезавантажувалась по колу («Завантаження…» щосекунди).
+const UPDATE_RELOAD_GAP_MS = 2 * 60 * 1000;
+const SS_UPDATE_RELOAD = 'svitlo.updateReloadAt';
 let reloadOnUpdate = false;
 function watchForUpdates() {
   if (!navigator.serviceWorker?.controller) return; // перше встановлення — сторінка й так свіжа
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloadOnUpdate) return;
-    if (!$('#now')) { reloadOnUpdate = true; return; } // не на головному екрані — нова версія буде з наступного відкриття
     reloadOnUpdate = true;
+    if (!$('#now')) return; // не на головному екрані — нова версія буде з наступного відкриття
+    let last = 0;
+    try { last = Number(sessionStorage.getItem(SS_UPDATE_RELOAD)) || 0; } catch { /* приватний режим */ }
+    if (Date.now() - last < UPDATE_RELOAD_GAP_MS) return; // щойно перезавантажувались — нова версія з наступного відкриття
+    try { sessionStorage.setItem(SS_UPDATE_RELOAD, String(Date.now())); } catch { /* приватний режим */ }
     location.reload();
   });
 }

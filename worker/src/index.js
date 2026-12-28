@@ -183,7 +183,8 @@ const INPUT_SUFFIX = /\s*ввод\s*\d+\s*$/i;
 const LATIN_TO_CYR = { a: 'а', b: 'б', v: 'в', g: 'г', d: 'д', e: 'е' };
 
 export const normStreet = s => String(s).toLowerCase().replace(/[’ʼ`´]/g, "'").replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim();
-export const normHouse = s => String(s).toLowerCase().replace(/\s+/g, '').replace(/[‐‑‒–—]/g, '-').replace(/[abvgde]/g, c => LATIN_TO_CYR[c]);
+// Номер будинку для порівняння: ДТЕК пише «26/К.2», YASNO — «26/К2», тож крапки й пробіли ігноруємо.
+export const normHouse = s => String(s).toLowerCase().replace(/[\s.]+/g, '').replace(/[‐‑‒–—]/g, '-').replace(/[abvgde]/g, c => LATIN_TO_CYR[c]);
 const houseBase = value => String(value).replace(INPUT_SUFFIX, '');
 
 async function yasno(path, params) {
@@ -212,10 +213,18 @@ async function findStreet(name) {
   return null;
 }
 
-/** Будинок і всі його вводи. */
+/**
+ * Будинок і всі його вводи. Пошук YASNO — за підрядком і не більше 20 результатів, тож пробуємо по черзі:
+ * номер як є, без крапок і пробілів («26/К.2» → «26/К2»), лише числову частину («26»).
+ */
 async function findHouses(streetId, house) {
   const want = normHouse(house);
-  return (await yasno('/houses', { streetId, query: house })).filter(x => normHouse(houseBase(x.value)) === want);
+  const queries = [...new Set([house, house.replace(/[\s.]+/g, ''), (house.match(/^\d+/) || [house])[0]])];
+  for (const query of queries) {
+    const hits = (await yasno('/houses', { streetId, query })).filter(x => normHouse(houseBase(x.value)) === want);
+    if (hits.length) return hits;
+  }
+  return [];
 }
 
 const groupCode = g => (Number.isInteger(g?.group) && Number.isInteger(g?.subgroup) ? `GPV${g.group}.${g.subgroup}` : null);
@@ -244,10 +253,10 @@ async function handleLookup(request, env, url) {
 // ДТЕК переводить будинки в інші черги; телефон уточнює чергу, лише коли сайт відкрито. Тому сервер сам
 // щогодини перевіряє адреси зі сповіщеннями (вулиця й будинок приходять із /sync) і, якщо черга змінилась,
 // оновлює її для розсилки та повідомляє людину. Ліміт безкоштовного тарифу — 50 запитів на запуск,
-// одна адреса — до 9 запитів до YASNO, тож за раз — кілька адрес, найдавніше перевірені першими.
+// одна адреса — до 11 запитів до YASNO, тож за раз — кілька адрес, найдавніше перевірені першими.
 
 const RECHECK_AGE_MS = 60 * 60 * 1000;
-const RECHECK_PER_RUN = 4;
+const RECHECK_PER_RUN = 3;
 
 export async function recheckQueues(env, now = new Date()) {
   const db = env.DB;

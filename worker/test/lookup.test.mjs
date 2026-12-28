@@ -9,13 +9,14 @@ const call = (path, origin = 'https://svitloa.pp.ua') =>
 const q = (o) => new URLSearchParams(o).toString();
 
 const realFetch = globalThis.fetch;
-const STREETS = [{ id: 907, value: 'вул. Хрещатик' }, { id: 766, value: 'вул. Саперно-Слобідська' }, { id: 1198, value: 'просп. Берестейський' }];
+const STREETS = [{ id: 907, value: 'вул. Хрещатик' }, { id: 766, value: 'вул. Саперно-Слобідська' }, { id: 1198, value: 'просп. Берестейський' }, { id: 500, value: 'вул. Лобановського Валерія' }];
 const HOUSES = {
   907: [{ id: 1, value: '20-22' }, { id: 2, value: '22' }, { id: 3, value: '122' }],
   766: [{ id: 11, value: '24 ввод 1' }, { id: 12, value: '24 ввод 2' }, { id: 13, value: '8, НЕЖ ПР' }],
   1198: [{ id: 21, value: '123' }],
+  500: [{ id: 31, value: '26/К1' }, { id: 32, value: '26/К2' }],
 };
-const GROUPS = { 1: [20, 1], 2: [20, 1], 11: [1, 1], 12: [33, 1], 21: [1, 1] };
+const GROUPS = { 1: [20, 1], 2: [20, 1], 11: [1, 1], 12: [33, 1], 21: [1, 1], 31: [6, 1], 32: [7, 1] };
 const seen = [];
 globalThis.fetch = async (url) => {
   const u = new URL(url);
@@ -36,6 +37,8 @@ r = await (await call('/lookup?' + q({ street: 'вул. Саперно-Слоб�
 assert.deepEqual(r, { groups: ['GPV1.1', 'GPV33.1'] });                           // обидва вводи
 r = await (await call('/lookup?' + q({ street: 'просп. Берестейський', house: '123' }))).json();
 assert.deepEqual(r, { groups: ['GPV1.1'] });
+r = await (await call('/lookup?' + q({ street: 'вул. Лобановського Валерія', house: '26/К.2' }))).json();
+assert.deepEqual(r, { groups: ['GPV7.1'] });                                      // ДТЕК «26/К.2» = YASNO «26/К2»
 r = await (await call('/lookup?' + q({ street: 'вул. Невідома', house: '1' }))).json();
 assert.deepEqual(r, { groups: null });
 r = await (await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '999' }))).json();
