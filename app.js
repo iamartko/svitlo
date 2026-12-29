@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.36.0'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.36.1'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -1179,8 +1179,9 @@ function renderPlaces(ctx) {
     add.addEventListener('click', () => showSetup({ mode: 'add' }));
     buttons.push(add);
   }
+  // Без scrollIntoView: адреси переносяться на новий рядок (без прокручування вбік), а він прокручував
+  // сторінку — щохвилинне оновлення кидало екран угору до списку адрес.
   nav.replaceChildren(...buttons);
-  nav.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 function renderMain() {
@@ -1237,8 +1238,7 @@ function renderMain() {
 
   renderNow(today, tomorrow, Math.floor(ctx.nowMinutes / 30), suspended);
 
-  const offBadge = suspended ? el('span', { class: 'badge suspended' }, 'не діє') : '';
-  $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(ctx.now.ymd), kindBadge(today.kind), offBadge);
+  $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(ctx.now.ymd), kindBadge(today.kind));
   renderTimeline($('#today'), today, ctx.nowMinutes);
   renderDaySummary($('#today-summary'), today);
   renderPeriods($('#today-list'), today, Math.floor(ctx.nowMinutes / 30));

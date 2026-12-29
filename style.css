@@ -179,7 +179,6 @@ a { color: inherit; }
   display: inline-block; margin: 0 0 8px; padding: 3px 10px; border-radius: 999px;
   background: var(--alert-strong); color: #fff; font-size: 14px; font-weight: 700;
 }
-.badge.suspended { background: var(--alert-strong); color: #fff; }
 .timeline.suspended { opacity: .55; }
 
 .timeline {
