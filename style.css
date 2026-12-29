@@ -10,7 +10,7 @@
   --r-xs: 4px;   /* квадратики легенди */
 
   /* текст, «Стандартний» розмір */
-  --fs-hero: 28px; /* стан «Світло є» */
+  --fs-hero: 24px; /* стан «Світло є»; більше — «Можливе відключення» не влазить в один рядок на 360px */
   --fs-xl: 22px;   /* заголовок екрана, назва адреси */
   --fs-lg: 19px;   /* заголовки карток */
   --fs-md: 17px;   /* основний текст, кнопки, поля */
@@ -229,9 +229,9 @@ select {
 }
 .badge { margin-left: 6px; vertical-align: middle; background: var(--inset); color: var(--muted); }
 .now-tag, .now-time { background: var(--text); color: var(--card); font-weight: 700; }
-/* «сповіщення на паузі» під адресою; натискання пояснює */
+/* «сповіщення на паузі» під дзвіночком; натискання пояснює */
 .push-paused {
-  position: relative; margin-top: 6px; padding: 5px 8px; font-family: inherit;
+  position: relative; flex: 0 0 auto; margin-left: auto; padding: 5px 8px; font-family: inherit;
   border: 1px solid var(--border); background: var(--card); color: var(--muted); cursor: pointer;
 }
 .push-paused::after { content: ''; position: absolute; inset: -9px 0; } /* зона натискання 44px */
@@ -285,21 +285,29 @@ select {
 /* ---------- головний екран: адреси, шапка, меню ---------- */
 .places { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; } /* усі адреси видно одразу, без прокручування вбік */
 .place {
-  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px;
-  min-height: var(--control-h-sm); max-width: 220px; padding: 8px 14px;
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--control-h-sm); max-width: 220px; padding: 8px 10px;
   font: inherit; border: 1px solid var(--border); border-radius: var(--r-md);
   background: var(--card); color: var(--text); cursor: pointer;
 }
 .place .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.place.add { color: var(--muted); border-style: dashed; }
+.place.add { /* квадратна кнопка «+»: інший фон і помітний пунктир, щоб не плутати з адресами */
+  justify-content: center; width: var(--control-h-sm); padding: 0;
+  background: var(--border); border: 2px dashed var(--muted);
+}
 .place .dot.off { background: var(--dot-off); }
 .place[aria-current="true"] .dot { box-shadow: 0 0 0 2px var(--card); }
 
-.top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 2px 2px 10px; }
-.top > div:first-child { flex: 1 1 auto; min-width: 0; }
-.group-name { font-size: var(--fs-xl); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
-.address { color: var(--muted); font-size: var(--fs-sm); line-height: 1.3; }
-.actions { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; }
+/* Три рядки сталої висоти: назва з кнопками, адреса, черга. Довге скорочується трьома крапками */
+.top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; margin: 2px 2px var(--gap); }
+.group-name, .address .street, .queue span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-name { font-size: var(--fs-xl); font-weight: 700; line-height: 1.2; }
+.address, .queue { grid-column: 1 / -1; display: flex; color: var(--muted); font-size: var(--fs-sm); line-height: 1.3; }
+.address { white-space: pre; }
+.address span:not(.street) { flex: 0 0 auto; }
+.queue { align-items: center; gap: 8px; height: 28px; } /* висота позначки «на паузі» — вона то є, то немає */
+.queue span:empty { display: none; }
+.actions { grid-column: 2; grid-row: 1; display: flex; gap: 8px; align-items: center; }
 .tabs { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 
 .menu-wrap { position: relative; }
@@ -324,17 +332,32 @@ select {
 .now .icon { height: var(--icon-now); display: flex; justify-content: center; }
 .now .icon svg { width: var(--icon-now); height: var(--icon-now); }
 .now .state { font-size: var(--fs-hero); font-weight: 800; line-height: 1.2; margin: 6px 0 2px; }
-.now .until { font-size: var(--fs-lg); line-height: 1.3; }
-.now .next { color: var(--muted); margin-top: 6px; }
+/* Порожній рядок теж займає місце — висота картки однакова в усіх станах */
+.now .until { font-size: var(--fs-lg); line-height: 1.3; min-height: 1.3em; }
+.now .next { font-size: var(--fs-sm); line-height: 1.4; min-height: 1.4em; color: var(--muted); margin-top: 6px; }
+.now .bolt-on { fill: var(--accent); stroke: var(--accent); }
+.now.on .bolt-on { stroke: currentColor; } /* жовте на зеленому без обводки зливається */
+.now .gap { stroke: var(--now-off-bg); } /* просвіт біля риски, що перекреслює блискавку */
+.now.suspended .gap { stroke: var(--card); }
+.now.suspended .bolt-maybe { stroke: var(--maybe-text); }
 .now.on { background: var(--now-on-bg); color: var(--now-on-text); }
 .now.off { background: var(--now-off-bg); color: var(--now-off-text); }
 .now.maybe { background: var(--now-maybe-bg); color: var(--now-maybe-text); }
 .now.off .next, .now.on .next, .now.maybe .next { color: inherit; opacity: .85; }
 /* Смуга на всю ширину картки, впритул до верхнього краю (від'ємні відступи = відступи картки) */
 .now .suspended-note {
-  margin: calc(-1 * var(--card-y)) calc(-1 * var(--card-x)) var(--gap); padding: 6px 12px; border-radius: var(--r-lg) var(--r-lg) 0 0;
-  background: var(--alert-strong); color: var(--on-danger); font-size: var(--fs-xs); font-weight: 700; line-height: 1.3;
+  margin: calc(-1 * var(--card-y)) calc(-1 * var(--card-x)) var(--gap); border-radius: var(--r-lg) var(--r-lg) 0 0; overflow: hidden;
+  background: var(--alert-strong);
+  color: var(--on-danger); font-size: var(--fs-xs); font-weight: 700; line-height: 1.3;
 }
+/* Сигнальна стрічка: смуги йдуть в обидва боки від напису, а сам він — на суцільному червоному, щоб легко читався */
+.now .suspended-note span { position: relative; z-index: 0; display: inline-block; padding: 6px 20px; vertical-align: top; }
+.now .suspended-note span::before, .now .suspended-note span::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 100vw; z-index: -1;
+  background: repeating-linear-gradient(to right, var(--on-danger) 0 16px, var(--alert-strong) 16px 32px);
+}
+.now .suspended-note span::before { right: 100%; transform: scaleX(-1) skewX(-45deg); }
+.now .suspended-note span::after { left: 100%; transform: skewX(45deg); }
 
 /* auto-refresh progress */
 .refresh { margin: -4px 4px var(--gap); }

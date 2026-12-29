@@ -19,7 +19,7 @@
       if (localStorage.getItem('svitlo.textSize') === 'compact') document.documentElement.setAttribute('data-text', 'compact');
     } catch (e) {}
   </script>
-  <link rel="stylesheet" href="style.css?v=1.39.1">
+  <link rel="stylesheet" href="style.css?v=1.40.0">
 </head>
 <body>
   <main id="app" aria-live="polite">
@@ -100,10 +100,11 @@
     </div>
 
     <header class="top">
-      <div>
-        <div class="group-name" id="group-name"></div>
-        <div class="address" id="address"></div>
-        <button id="push-paused" class="push-paused" type="button" title="Поки графіки не діють, сповіщення за графіком не надсилаються" hidden>🔕 сповіщення на паузі</button>
+      <div class="group-name" id="group-name"></div>
+      <div class="address" id="address"></div>
+      <div class="queue">
+        <span id="queue"></span>
+        <button id="push-paused" class="push-paused" type="button" aria-label="Сповіщення на паузі: пояснити чому" title="Поки графіки не діють, сповіщення за графіком не надсилаються" hidden>🔕 на паузі</button>
       </div>
       <div class="actions">
         <button id="notify" class="icon-btn" type="button" aria-pressed="false" title="Сповіщати про вимкнення і появу світла: за 30 хв і в момент зміни" aria-label="Сповіщати про вимкнення і появу світла: за 30 хв і в момент зміни" hidden>
@@ -236,6 +237,6 @@
     </footer>
   </template>
 
-  <script src="app.js?v=1.39.1" defer></script>
+  <script src="app.js?v=1.40.0" defer></script>
 </body>
 </html>

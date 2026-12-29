@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.39.1'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.40.0'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -44,9 +44,9 @@ const HOUR_TO_SLOTS = {
 // Іконки-блискавки (SVG, однаково виглядають на всіх телефонах — на відміну від емодзі).
 const BOLT = 'M13 2 4 14h7l-1 8 9-12h-7l1-8z';
 const ICONS = {
-  on: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="#facc15" stroke="#14532d" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
-  off: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-linejoin="round"/><path d="M3.5 3.5l17 17" stroke="#1f2937" stroke-width="4.2" stroke-linecap="round"/><path d="M3.5 3.5l17 17" stroke="#f87171" stroke-width="2" stroke-linecap="round"/></svg>`,
-  maybe: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="#fbbf24" fill-opacity=".35" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="2.2 1.6"/></svg>`,
+  on: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" class="bolt-on" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  off: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-linejoin="round"/><path class="gap" d="M3.5 3.5l17 17" stroke-width="4.2" stroke-linecap="round"/><path d="M3.5 3.5l17 17" stroke="#f87171" stroke-width="2" stroke-linecap="round"/></svg>`,
+  maybe: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="#fbbf24" fill-opacity=".35" class="bolt-maybe" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="2.2 1.6"/></svg>`,
   none: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BOLT}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
 };
 
@@ -995,6 +995,8 @@ function renderNotifyButton(place) {
   const label = on ? 'Сповіщення увімкнено — натисніть, щоб вимкнути' : 'Сповіщати про вимкнення і появу світла: за 30 хв і в момент зміни';
   btn.title = label;
   btn.setAttribute('aria-label', label);
+  // Поки графіки не діють, сервер не надсилає сповіщень — кажемо про це там, де їх увімкнено.
+  $('#push-paused').hidden = !(on && notifyAvailable(place) && schedulesSuspended(schedule?.attention?.text));
 }
 
 /** На старті: якщо дозвіл забрали — знімаємо позначки; інакше оновлюємо підписку на сервері. */
@@ -1228,7 +1230,9 @@ function renderPlaces(ctx) {
     return b;
   });
   if (places.length < MAX_PLACES) {
-    const add = el('button', { class: 'place add', title: 'Додати адресу', 'aria-label': 'Додати адресу' }, '+ Додати');
+    const add = el('button', { class: 'place add', title: 'Додати адресу', 'aria-label': 'Додати адресу' });
+    // Іконка, а не символ «+»: у шрифтах він сидить нижче середини.
+    add.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
     add.addEventListener('click', () => showSetup({ mode: 'add' }));
     buttons.push(add);
   }
@@ -1262,13 +1266,15 @@ function renderMain() {
   renderNotifyButton(place);
   renderAccess();
 
-  $('#group-name').textContent = place.name || (place.groups.length > 1
-    ? 'Черги ' + place.groups.map(shortGroup).join(', ')
-    : groupLabel(group));
-  const sub = [];
-  if (place.street) sub.push(`${place.street}, ${place.house}`);
-  if (place.name) sub.push(place.groups.map(groupLabel).join(', '));
-  $('#address').textContent = sub.join(' · ');
+  // Завжди три рядки однакової висоти (назва, адреса, черга) — щоб сторінка не стрибала між адресами.
+  const queue = place.groups.length > 1 ? 'Черги ' + place.groups.map(shortGroup).join(', ') : groupLabel(group);
+  $('#group-name').textContent = $('#group-name').title = place.name || queue;
+  // Довга вулиця скорочується трьома крапками, а номер будинку видно завжди.
+  $('#address').replaceChildren(...(place.street
+    ? [el('span', { class: 'street' }, place.street), el('span', {}, ', ' + place.house)]
+    : [el('span', {}, 'Адресу не вказано')]));
+  $('#address').title = place.street ? `${place.street}, ${place.house}` : '';
+  $('#queue').textContent = place.name ? queue : '';
 
   const tabs = $('#group-tabs');
   tabs.hidden = place.groups.length < 2;
@@ -1287,8 +1293,6 @@ function renderMain() {
   const suspended = schedulesSuspended(attention);
   $('#attention').hidden = !attention;
   $('#attention').classList.toggle('alert', suspended); // графіки не діють — повідомлення червоним
-  // Сервер у цей час не надсилає сповіщень за графіком — кажемо про це тим, кому сповіщення доступні.
-  $('#push-paused').hidden = !(suspended && notifyAvailable(place)); // позначка під адресою
   $('#attention-text').textContent = attention;
 
   renderNow(today, tomorrow, Math.floor(ctx.nowMinutes / 30), suspended);
@@ -1356,30 +1360,39 @@ function renderNow(today, tomorrow, slot, suspended = false) {
 
   const at = i => (i >= 48 ? 'завтра о ' + slotTime(i - 48) : slotTime(i));
   const t = STATE_TEXT[state] || STATE_TEXT.none;
-  box.className = 'card now ' + (state || 'unknown');
+  // Поки графік не діє, картка нейтральна: зелений фон обіцяв би світло, якого може й не бути.
+  box.className = 'card now ' + (suspended ? 'suspended' : state || 'unknown');
   const icon = el('div', { class: 'icon' });
   icon.innerHTML = t.icon; // статичні SVG-константи, не дані користувача
-  const title = suspended && state !== 'none' ? 'За графіком: ' + t.title.charAt(0).toLowerCase() + t.title.slice(1) : t.title;
-  box.replaceChildren(icon, el('div', { class: 'state' }, title));
-  if (suspended) box.prepend(el('div', { class: 'suspended-note' }, '⚠️ Графік зараз не діє'));
 
-  if (state === 'none') {
-    box.append(el('div', { class: 'next' }, 'Графік для цієї черги зараз не опубліковано.'));
-    return;
+  let until = '';
+  let next = '';
+  if (state === 'none') next = 'Графік для цієї черги не опубліковано';
+  else if (end >= all.length) until = state === 'on' ? 'Відключень не заплановано' : '';
+  else if (nextState === 'none') {
+    until = 'до кінця доби';
+    next = 'Графік на завтра ще не опубліковано';
+  } else {
+    if (state === 'off') until = `Увімкнуть ${end >= 48 ? 'завтра ' : ''}близько ${slotTime(end % 48)}`;
+    else until = 'до ' + at(end);
+    const label = { on: 'Далі світло', off: 'Далі відключення', maybe: 'Можливе відключення' }[nextState];
+    // «Можливе відключення: завтра 02:00–05:30» не влазить у рядок на 360px — тоді лише початок
+    const time = nextEnd >= all.length || (nextState === 'maybe' && end >= 48) ? at(end) : `${end >= 48 ? 'завтра ' : ''}${slotTime(end % 48)}–${slotTime(nextEnd % 48)}`;
+    if (label) next = `${label}: ${time}`;
   }
-  let until;
-  if (end >= all.length) until = state === 'on' ? 'Відключень не заплановано' : '';
-  else if (nextState === 'none') until = state === 'off' ? 'До кінця доби (графік на завтра ще не опубліковано)' : 'до кінця доби';
-  else if (state === 'off') until = 'Увімкнуть орієнтовно ' + (end >= 48 ? at(end) : 'о ' + at(end));
-  else until = 'до ' + at(end);
-  if (until) box.append(el('div', { class: 'until' }, until));
 
-  if (end < all.length && nextState && nextState !== 'none' && state !== 'off') {
-    const label = { on: 'Далі світло', off: 'Далі відключення', maybe: 'Далі можливе відключення' }[nextState];
-    const to = nextEnd >= all.length ? '' : '–' + (nextEnd >= 48 ? slotTime(nextEnd - 48) : slotTime(nextEnd));
-    box.append(el('div', { class: 'next' }, `${label}: ${at(end)}${to}`));
+  // Рядки завжди ті самі, навіть порожні: висота картки не залежить від стану.
+  box.replaceChildren(
+    icon,
+    el('div', { class: 'state' }, t.title),
+    el('div', { class: 'until' }, until),
+    el('div', { class: 'next' }, next),
+  );
+  if (suspended) {
+    const note = el('div', { class: 'suspended-note' });
+    note.append(el('span', {}, state === 'none' ? 'Графік зараз не діє' : 'Графік не діє · за графіком:'));
+    box.prepend(note);
   }
-  if (today.kind === 'plan') box.append(el('div', { class: 'next' }, 'За плановим графіком — фактичний ще не опубліковано.'));
 }
 
 /** Підпис «зараз HH:MM» — серединою точно над рискою; упирається в край шкали, лише коли його торкається. */
