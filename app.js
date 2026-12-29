@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.37.1'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.38.0'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -347,8 +347,8 @@ function savePlaces() {
 /* ---------- яку адресу відкривати під час запуску ---------- */
 
 const START_MODES = [
-  { value: 'last', label: 'Останню' },
-  { value: 'first', label: 'Першу' },
+  { value: 'last', label: 'Останню переглянуту' },
+  { value: 'first', label: 'Першу в списку' },
 ];
 const RESUME_FIRST_MS = 15 * 60 * 1000; // повернення з фону після такої паузи вважаємо новим відкриттям
 
@@ -1028,6 +1028,8 @@ function setupAccessForm() {
   });
 }
 
+let settingsOpen = false; // стан акордеона «Налаштування» у футері (лише на час сесії)
+
 function showMain() {
   const place = currentPlace();
   if (!place) { showSetup({ mode: 'add' }); return; }
@@ -1036,6 +1038,10 @@ function showMain() {
   renderThemeSwitches();
   renderStartPref();
   $('.foot').append(el('p', { class: 'version' }, 'версія ' + APP_VERSION));
+  // Налаштування згорнуті під час запуску; розгорнуті лишаються такими, поки користувач у застосунку.
+  const settings = $('#settings');
+  settings.open = settingsOpen;
+  settings.addEventListener('toggle', () => { settingsOpen = settings.open; });
 
   $('#change').addEventListener('click', () => {
     const p = currentPlace();
@@ -1216,7 +1222,7 @@ function renderMain() {
   const changeLabel = place.transient ? 'Обрати адресу' : 'Змінити адресу';
   $('#change-label').textContent = changeLabel;
   $('#remove').hidden = !!place.transient;
-  $('#backup').hidden = !places.length;
+  $('#backup-item').hidden = !places.length;
   if (!places.length) { $('#backup-msg').hidden = true; $('#backup-fallback').hidden = true; }
   renderNotifyButton(place);
   renderAccess();

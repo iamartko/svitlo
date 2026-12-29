@@ -16,6 +16,7 @@
   --alert-text: #7f1d1d;
   --alert-border: #f87171;
   --alert-strong: #dc2626;
+  --danger-text: #dc2626;
   color-scheme: light;
 }
 /* Темна тема: вибрана вручну (data-theme="dark") або системна, якщо вручну не вибрано «світлу». */
@@ -33,6 +34,7 @@
   --alert-text: #fee2e2;
   --alert-border: #b91c1c;
   --alert-strong: #b91c1c;
+  --danger-text: #f87171;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -50,6 +52,7 @@
   --alert-text: #fee2e2;
   --alert-border: #b91c1c;
   --alert-strong: #b91c1c;
+  --danger-text: #f87171;
     color-scheme: dark;
   }
 }
@@ -282,6 +285,8 @@ a { color: inherit; }
 .btn.small { padding: 8px 14px; font-size: 16px; }
 .btn.danger { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700; }
 .btn.cancel { width: 100%; margin-top: 10px; padding: 14px; font-size: 18px; }
+.btn.accent { background: var(--accent); border-color: var(--accent); color: #111827; font-weight: 700; }
+.btn.danger-outline { background: transparent; border: 1.5px solid var(--danger-text); color: var(--danger-text); font-weight: 600; }
 .optional { font-weight: 400; color: var(--muted); }
 
 .confirm, .banner {
@@ -313,10 +318,6 @@ a { color: inherit; }
   cursor: pointer;
 }
 .theme-switch button[aria-pressed="true"], .start-switch button[aria-pressed="true"] { background: var(--text); color: var(--card); font-weight: 700; }
-.theme-row { text-align: center; }
-.start-pref { margin-top: 14px; }
-.start-pref > span { display: block; }
-.start-pref .start-switch { margin-top: 6px; }
 
 /* icon buttons (edit / delete) */
 .icon-btn {
@@ -383,13 +384,11 @@ a { color: inherit; }
 }
 
 /* access code for notifications */
-.access { margin: 4px 0; }
-.access-form { display: flex; gap: 8px; justify-content: center; margin: 6px 0; }
+.access-form { display: flex; gap: 8px; justify-content: center; margin: 2px 0 12px; }
 .access-form input {
   font: inherit; font-size: 16px; padding: 8px 12px; border-radius: 10px; width: 14em; max-width: 60vw;
   border: 1px solid var(--border); background: var(--card); color: var(--text); text-transform: uppercase;
 }
-.access-msg { margin: 4px 0; }
 
 /* backup / restore */
 /* backup pill in the places row */
@@ -420,18 +419,53 @@ a { color: inherit; }
 .menu-item:hover, .menu-item:focus-visible { background: var(--bg); outline: none; }
 .menu-item.danger, .menu-item.danger svg { color: #dc2626; }
 
-/* footer: address backup link */
-.backup-box { margin: 6px 0; }
-.foot-link {
-  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px;
-  font: inherit; font-size: 15px; color: var(--text); background: none; border: 0; cursor: pointer;
+/* footer: collapsible settings (theme, start address, backup, access code) — one row style */
+.settings { margin: 14px 0 4px; }
+.settings > summary {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px;
+  list-style: none; cursor: pointer; border-radius: 999px;
+  font-size: 15px; font-weight: 600; color: var(--text);
 }
-.foot-link span { text-decoration: underline; text-underline-offset: 3px; }
-.foot-link svg { flex: 0 0 auto; color: var(--muted); }
-.backup-msg {
-  margin: 4px auto 8px; padding: 10px 12px; border-radius: 12px; max-width: 420px;
-  background: var(--card); border: 1px solid var(--border); color: var(--text);
+.settings > summary::-webkit-details-marker { display: none; }
+.settings > summary svg { color: var(--muted); }
+.settings > summary::after {
+  content: ""; width: 7px; height: 7px; margin-left: 2px;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s;
 }
+.settings[open] > summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
+.settings-card {
+  margin: 6px 0 0; text-align: left;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  color: var(--text); font-size: 15px;
+}
+.settings-card > * + * { border-top: 1px solid var(--border); }
+.set-row {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 6px 12px; min-height: 52px; padding: 8px 14px;
+}
+.set-row[hidden], .set-item[hidden] { display: none; }
+.set-label { display: inline-flex; align-items: center; gap: 10px; }
+.set-label svg, .set-chevron { flex: 0 0 auto; color: var(--muted); }
+.set-btn {
+  width: 100%; font: inherit; font-size: 15px; text-align: left;
+  color: var(--text); background: none; border: 0; cursor: pointer;
+}
+.set-btn:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; border-radius: var(--radius); }
+.set-chevron.down { transition: transform .15s; }
+.set-btn[aria-expanded="true"] .set-chevron.down { transform: rotate(180deg); }
+.settings .theme-switch, .settings .start-switch { margin: 0; }
+.settings .theme-switch button, .settings .start-switch button { font-size: 14px; padding: 6px 10px; }
+.settings .access-form { padding: 0 14px; }
+.settings .access-form input { flex: 1 1 auto; min-width: 0; width: auto; max-width: none; }
+.settings .set-msg { margin: 0 14px 12px; color: var(--muted); font-size: 14px; text-align: left; }
+.settings .access-form input::placeholder { text-transform: none; }
+.set-text { display: flex; flex-direction: column; }
+.set-text small { font-size: 13px; color: var(--muted); }
+.set-row.stack { flex-direction: column; align-items: stretch; padding-top: 12px; padding-bottom: 12px; gap: 10px; }
+.set-row.stack .start-switch { display: flex; }
+.set-row.stack .start-switch button { flex: 1 1 auto; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+.settings .share-fallback { margin: 0 14px 12px; width: calc(100% - 28px); }
 
 /* ---------- setup / restore screen: one control height, one font size ---------- */
 :root { --control-h: 52px; --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
