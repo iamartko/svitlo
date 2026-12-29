@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.36.2'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.36.3'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -1275,8 +1275,9 @@ function removeCurrent() {
 }
 
 function kindBadge(kind) {
-  if (kind === 'fact') return '';
-  return el('span', { class: 'badge' }, kind === 'plan' ? 'плановий графік' : 'ще не опубліковано');
+  // 'none' — без позначки: під шкалою і так написано «Графік ще не опубліковано.»
+  if (kind !== 'plan') return '';
+  return el('span', { class: 'badge' }, 'плановий графік');
 }
 
 /**
