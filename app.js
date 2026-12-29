@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.38.1'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.39.0'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -21,6 +21,7 @@ const LS_PUSH_PENDING = 'svitlo.pushPending'; // '1' — останню синх
 const LS_INSTALL = 'svitlo.installDismissed'; // мітка часу «Не зараз» або 'installed'
 const LS_START = 'svitlo.startPlace'; // 'first' — під час запуску відкривати першу адресу; відсутній = останню переглянуту
 const LS_THEME = 'svitlo.theme'; // 'light' | 'dark' | відсутній = як у системі
+const LS_TEXT = 'svitlo.textSize'; // 'compact' | відсутній = стандартний розмір тексту
 // Щохвилинна перевірка: запит із ревалідацією (304 без тіла, якщо дані не змінились; інакше ~7 КБ gzip).
 const REFRESH_MS = 60 * 1000;
 
@@ -249,6 +250,39 @@ function renderThemeSwitches() {
 }
 
 darkQuery.addEventListener?.('change', () => { if (currentTheme() === 'auto') applyTheme('auto'); });
+
+/* ---------- розмір тексту ---------- */
+
+const TEXT_SIZES = [
+  { value: 'standard', label: 'Стандартний' },
+  { value: 'compact', label: 'Компактний' },
+];
+
+function renderTextSwitch() {
+  const box = $('.text-switch');
+  if (!box) return;
+  const active = localStorage.getItem(LS_TEXT) === 'compact' ? 'compact' : 'standard';
+  box.replaceChildren(...TEXT_SIZES.map(t => {
+    const b = el('button', { type: 'button', 'aria-pressed': String(t.value === active) }, t.label);
+    b.addEventListener('click', () => applyTextSize(t.value));
+    return b;
+  }));
+}
+
+function applyTextSize(size) {
+  const box = $('.text-switch');
+  const before = box?.getBoundingClientRect().top;
+  if (size === 'compact') {
+    localStorage.setItem(LS_TEXT, 'compact');
+    document.documentElement.setAttribute('data-text', 'compact');
+  } else {
+    localStorage.removeItem(LS_TEXT);
+    document.documentElement.removeAttribute('data-text');
+  }
+  renderTextSwitch();
+  // Висота сторінки змінилася — лишаємо перемикач на тому самому місці екрана.
+  if (box) window.scrollBy(0, box.getBoundingClientRect().top - before);
+}
 
 /* ---------- актуальна черга (YASNO через наш сервер) ---------- */
 // Довідник адрес застаріває: ДТЕК переводить будинки в інші черги. Тому чергу щоразу уточнюємо на сервері
@@ -1036,6 +1070,7 @@ function showMain() {
   nowLabelObserver?.disconnect(); // старі шкали зникають разом з екраном
   app.replaceChildren(document.getElementById('tpl-main').content.cloneNode(true));
   renderThemeSwitches();
+  renderTextSwitch();
   renderStartPref();
   $('.foot').append(el('p', { class: 'version' }, 'версія ' + APP_VERSION));
   // Налаштування згорнуті під час запуску; розгорнуті лишаються такими, поки користувач у застосунку.
