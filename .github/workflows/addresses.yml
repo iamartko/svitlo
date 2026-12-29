@@ -7,10 +7,16 @@
 # зареєструйте self-hosted runner і задайте змінну репозиторію CRAWL_RUNNER=self-hosted
 # (Settings → Secrets and variables → Actions → Variables).
 name: Довідник адрес
+# Пробні запуски підписані окремо, щоб перевірка нижче не вважала їх повним збором.
+run-name: ${{ inputs.limit != '' && format('Довідник адрес (пробний, {0} вулиць)', inputs.limit) || 'Довідник адрес' }}
 
 on:
   schedule:
-    - cron: '0 12 */2 * *'  # раз на 2 дні о 12:00 UTC (14:00–15:00 за Києвом): 1, 3, 5… число місяця
+    # Раз на 2 дні (1, 3, 5… число місяця; після 31-го — одразу 1-го), з двома запасними спробами.
+    # Incapsula іноді блокує окремі сервери GitHub; запасний запуск потрапить на інший сервер.
+    # Якщо збір уже вдався, запасні запуски одразу завершуються (див. job «check»).
+    # GitHub може запускати їх із затримкою на години — це нормально.
+    - cron: '0 12,15,18 */2 * *'  # 12:00, 15:00, 18:00 UTC
   workflow_dispatch:
     inputs:
       limit:
@@ -20,13 +26,41 @@ on:
 
 permissions:
   contents: write
+  actions: read  # щоб бачити попередні запуски цього workflow
 
 concurrency:
   group: addresses
   cancel-in-progress: false
 
 jobs:
+  # Запуск за розкладом пропускається, якщо повний збір уже вдався за останні 20 годин
+  # (тобто в цьому ж циклі: наступний цикл — через 48 год). Ручний запуск виконується завжди.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.done.outputs.skip }}
+    steps:
+      - name: Чи вже зібрано
+        id: done
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow addresses.yml --status success --limit 30 \
+                --json displayTitle,createdAt \
+                --jq "[.[] | select(.displayTitle == \"Довідник адрес\" and .createdAt >= \"$since\")] | length")
+          echo "Успішних повних зборів з $since: $n"
+          if [ "$n" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### Довідник адрес: ⏭️ уже зібрано в цьому циклі, запасний запуск не потрібен" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   crawl:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
     runs-on: ${{ vars.CRAWL_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
