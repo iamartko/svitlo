@@ -69,10 +69,9 @@ async function openShutdownsPage(page) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      // Чекаємо, поки Incapsula пропустить: на справжній сторінці є jQuery і ajaxUrl.
       await page.waitForFunction(() =>
-        typeof window.jQuery === 'function' &&
-        document.querySelector('meta[name="ajaxUrl"]') &&
-        [...document.scripts].some(s => s.textContent.includes('DisconSchedule.streets =')),
+        typeof window.jQuery === 'function' && document.querySelector('meta[name="ajaxUrl"]'),
       null, { timeout: 90_000, polling: 1000 });
       return true;
     } catch (err) {
@@ -95,13 +94,21 @@ async function openShutdownsPage(page) {
 }
 
 /** Один прохід crawl-addresses.js у сторінці. Продовжує з localStorage, якщо попередній прохід щось не зібрав. */
-async function runPass(page, pass) {
-  await page.evaluate(({ limit, options }) => {
+async function runPass(page, pass, previous) {
+  const hasList = await page.evaluate(() =>
+    [...document.scripts].some(s => s.textContent.includes('DisconSchedule.streets =')));
+  const fallbackStreets = !hasList && previous ? Object.keys(previous.streets) : null;
+  if (!hasList) {
+    if (!fallbackStreets) throw new Error('на сторінці немає списку вулиць, а попереднього довідника немає');
+    if (pass === 1) log(`На сторінці немає форми і списку вулиць (екстрені відключення?) — беру ${fallbackStreets.length} вулиць з попереднього довідника.`);
+  }
+  await page.evaluate(({ limit, options, fallbackStreets }) => {
     window.__svitloCrawlNoDownload = true;
     window.__svitloCrawlOptions = options;
+    if (fallbackStreets) window.__svitloCrawlStreets = fallbackStreets; else delete window.__svitloCrawlStreets;
     if (limit) window.__svitloCrawlLimit = limit; else delete window.__svitloCrawlLimit;
     delete window.__svitloCrawl;
-  }, { limit: LIMIT, options: { targetMinutes: TARGET_MINUTES, concurrency: CONCURRENCY } });
+  }, { limit: LIMIT, options: { targetMinutes: TARGET_MINUTES, concurrency: CONCURRENCY }, fallbackStreets });
   await page.addScriptTag({ path: SCRIPT });
 
   // Скрипт асинхронний — опитуємо його стан. Якщо стан так і не з'явився, скрипт завершився з помилкою одразу.
@@ -207,7 +214,7 @@ async function main() {
         return 2;
       }
       log(`Прохід ${pass} з ${PASSES}…`);
-      run = await runPass(page, pass);
+      run = await runPass(page, pass, previous);
       const wanted = LIMIT ? Math.min(LIMIT, run.total) : run.total;
       const missing = wanted - run.done.length;
       log(`Прохід ${pass}: зібрано ${run.done.length}/${wanted}${run.error ? '; ' + run.error : ''}`);

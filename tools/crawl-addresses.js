@@ -42,12 +42,22 @@
   const self = document.currentScript;
   const inline = [...document.scripts].filter(s => s !== self).map(s => s.textContent)
     .find(t => t.includes('DisconSchedule.streets ='));
-  if (!ajaxUrl || !inline) {
-    console.error('[svitlo] Не знайдено список вулиць або ajaxUrl — структура сайту змінилась.');
+  // Під час екстрених відключень ДТЕК прибирає зі сторінки форму і список вулиць, але запит getHomeNum працює.
+  // Тоді список вулиць можна передати ззовні: window.__svitloCrawlStreets = [...] (crawl-runner.mjs бере його з data/addresses.json).
+  const fallback = Array.isArray(window.__svitloCrawlStreets) && window.__svitloCrawlStreets.length ? window.__svitloCrawlStreets : null;
+  if (!ajaxUrl || (!inline && !fallback)) {
+    console.error('[svitlo] Не знайдено список вулиць або ajaxUrl — структура сайту змінилась ' +
+      '(або діють екстрені відключення: тоді задайте window.__svitloCrawlStreets).');
     return;
   }
-  const start = inline.indexOf('[', inline.indexOf('DisconSchedule.streets ='));
-  const streets = JSON.parse(inline.slice(start, inline.indexOf(']', start) + 1));
+  let streets;
+  if (inline) {
+    const start = inline.indexOf('[', inline.indexOf('DisconSchedule.streets ='));
+    streets = JSON.parse(inline.slice(start, inline.indexOf(']', start) + 1));
+  } else {
+    streets = fallback;
+    console.warn(`[svitlo] На сторінці немає списку вулиць — беру переданий (${streets.length}). Нові вулиці ДТЕК так не з'являться.`);
+  }
   const updateFact = $('#discon_form input[name="updateFact"]').val() || '';
 
   const saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
