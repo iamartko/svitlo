@@ -22,6 +22,14 @@
   --control-h: 48px;    /* на всю ширину */
   --control-h-sm: 44px; /* у рядку */
 
+  /* щільність: відступи й висоти, які «Компактний» режим зменшує */
+  --card-y: 14px;     /* відступ картки згори й знизу */
+  --card-x: 16px;     /* відступ картки з боків */
+  --gap: 12px;        /* між картками та банерами */
+  --row-y: 5px;       /* рядок списку періодів */
+  --timeline-h: 34px; /* шкала дня */
+  --icon-now: 44px;   /* блискавка в картці «зараз» */
+
   /* кольори; чого немає в темному блоці — однакове в обох темах */
   --bg: #f3f4f6;
   --card: #ffffff;
@@ -55,14 +63,22 @@
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   color-scheme: light;
 }
-/* «Компактний» розмір тексту (налаштування; ставить index.html до відмальовки та app.js) */
+/* «Компактний» розмір (налаштування; ставить index.html до відмальовки та app.js): менший текст і щільніші відступи.
+   Висота кнопок лишається 44px — менше незручно натискати. */
 :root[data-text="compact"] {
-  --fs-hero: 26px;
-  --fs-xl: 20px;
-  --fs-lg: 17px;
-  --fs-md: 15px;
-  --fs-sm: 14px;
+  --fs-hero: 22px;
+  --fs-xl: 18px;
+  --fs-lg: 16px;
+  --fs-md: 14px;
+  --fs-sm: 13px;
+  --fs-xs: 12px;
   --control-h: 44px;
+  --card-y: 10px;
+  --card-x: 12px;
+  --gap: 8px;
+  --row-y: 2px;
+  --timeline-h: 24px;
+  --icon-now: 30px;
 }
 /* Темна тема: вибрана вручну (data-theme="dark") або системна, якщо вручну не вибрано «світлу». */
 :root[data-theme="dark"] {
@@ -139,8 +155,8 @@ a { color: inherit; }
 .card {
   background: var(--card);
   border-radius: var(--r-lg);
-  padding: 14px 16px;
-  margin-bottom: 12px;
+  padding: var(--card-y) var(--card-x);
+  margin-bottom: var(--gap);
   box-shadow: 0 1px 3px rgba(0,0,0,.06);
 }
 
@@ -227,17 +243,17 @@ select {
 /* ---------- повідомлення й банери ---------- */
 .confirm, .banner {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 12px 14px; margin-bottom: 12px;
+  padding: 12px 14px; margin-bottom: var(--gap);
   background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
 }
 .confirm div { display: flex; gap: 8px; }
 .banner { background: var(--banner-bg); color: var(--banner-text); border-color: var(--banner-border); }
 .notify-msg {
-  margin: 0 0 12px; padding: 10px 14px; font-size: var(--fs-sm);
+  margin: 0 0 var(--gap); padding: 10px 14px; font-size: var(--fs-sm);
   background: var(--card); border: 1px solid var(--border); border-radius: var(--r-md);
 }
 .attention {
-  padding: 10px 14px; margin-bottom: 12px; font-size: var(--fs-sm); color: var(--muted);
+  padding: var(--card-y) var(--card-x); margin-bottom: var(--gap); font-size: var(--fs-sm); color: var(--muted);
   border: 1px solid var(--border); border-radius: var(--r-lg);
 }
 .attention-label { display: block; font-weight: 600; color: var(--text); margin-bottom: 2px; }
@@ -252,7 +268,7 @@ select {
 /* пропозиція встановити як додаток */
 .install {
   display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px;
-  padding: 12px; margin-bottom: 12px;
+  padding: 12px; margin-bottom: var(--gap);
   background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
 }
 .install-icon { width: 36px; height: 36px; border-radius: var(--r-sm); flex: 0 0 auto; }
@@ -304,9 +320,9 @@ select {
 .menu-item.danger, .menu-item.danger svg { color: var(--danger-text); }
 
 /* ---------- картка «зараз» ---------- */
-.now { text-align: center; padding: 16px 16px 18px; }
-.now .icon { height: 44px; display: flex; justify-content: center; }
-.now .icon svg { width: 44px; height: 44px; }
+.now { text-align: center; }
+.now .icon { height: var(--icon-now); display: flex; justify-content: center; }
+.now .icon svg { width: var(--icon-now); height: var(--icon-now); }
 .now .state { font-size: var(--fs-hero); font-weight: 800; line-height: 1.2; margin: 6px 0 2px; }
 .now .until { font-size: var(--fs-lg); line-height: 1.3; }
 .now .next { color: var(--muted); margin-top: 6px; }
@@ -314,14 +330,14 @@ select {
 .now.off { background: var(--now-off-bg); color: var(--now-off-text); }
 .now.maybe { background: var(--now-maybe-bg); color: var(--now-maybe-text); }
 .now.off .next, .now.on .next, .now.maybe .next { color: inherit; opacity: .85; }
-/* Смуга на всю ширину картки, впритул до верхнього краю (картка має padding-top 16px і бокові 16px) */
+/* Смуга на всю ширину картки, впритул до верхнього краю (від'ємні відступи = відступи картки) */
 .now .suspended-note {
-  margin: -16px -16px 12px; padding: 6px 12px; border-radius: var(--r-lg) var(--r-lg) 0 0;
+  margin: calc(-1 * var(--card-y)) calc(-1 * var(--card-x)) var(--gap); padding: 6px 12px; border-radius: var(--r-lg) var(--r-lg) 0 0;
   background: var(--alert-strong); color: var(--on-danger); font-size: var(--fs-xs); font-weight: 700; line-height: 1.3;
 }
 
 /* auto-refresh progress */
-.refresh { margin: -6px 4px 10px; }
+.refresh { margin: -4px 4px var(--gap); }
 .refresh-bar { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
 .refresh-bar span { display: block; height: 100%; width: 0; background: var(--muted); }
 .refresh-text { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
@@ -330,7 +346,7 @@ select {
 
 /* ---------- шкала дня й періоди ---------- */
 .timeline {
-  display: grid; grid-template-columns: repeat(48, 1fr); gap: 1px; height: 34px;
+  display: grid; grid-template-columns: repeat(48, 1fr); gap: 1px; height: var(--timeline-h);
   border-radius: var(--r-sm); overflow: hidden; position: relative;
 }
 .timeline.suspended { opacity: .55; }
@@ -346,7 +362,7 @@ select {
 .now-marker { position: absolute; top: 0; width: 0; pointer-events: none; z-index: 2; }
 .now-time { position: absolute; top: 0; z-index: 2; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .now-line {
-  position: absolute; top: 22px; left: -2px; width: 4px; height: 42px;
+  position: absolute; top: 22px; left: -2px; width: 4px; height: calc(var(--timeline-h) + 8px);
   border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2.5px var(--card);
 }
 .timeline-scale { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--muted); margin-top: 4px; }
@@ -361,7 +377,7 @@ select {
 .day-summary b { color: var(--text); font-variant-numeric: tabular-nums; }
 
 .periods { list-style: none; padding: 0; margin: 10px 0 0; }
-.periods li { padding: 5px 0; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+.periods li { padding: var(--row-y) 0; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
 .periods li:first-child { border-top: 0; }
 .periods li.past { opacity: .45; }
 .periods .t { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
