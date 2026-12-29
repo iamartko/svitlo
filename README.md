@@ -40,7 +40,7 @@
 - `index.html`, `style.css`, `app.js` — сторінка (без збірки, чистий JS).
 - `manifest.webmanifest`, `sw.js`, `icons/` — встановлення на головний екран і робота без інтернету (показує останні збережені дані).
 - `data/addresses.json` — довідник адрес.
-- `tools/crawl-addresses.js` — збирач довідника (у консолі браузера); `tools/crawl-runner.mjs` — його автоматичний запуск у Chrome (Playwright), `.github/workflows/addresses.yml` — щотижневий запуск на GitHub.
+- `tools/crawl-addresses.js` — збирач довідника (у консолі браузера); `tools/crawl-runner.mjs` — його автоматичний запуск у Chrome (Playwright), `.github/workflows/addresses.yml` — запуск на GitHub раз на 2 дні.
 - `tools/bump-version.sh x.y.z` — нова версія сайту (x — велика переробка, y — нова можливість, z — виправлення): міняє номер у `app.js` (напис «версія …» унизу), `sw.js` (назва кешу) і `index.html` (`?v=` у посиланнях на файли). Після публікації застосунок на телефоні сам один раз перезавантажується на нову версію.
 - `worker/` — сервер push-сповіщень (Cloudflare Workers + D1).
 
@@ -112,7 +112,7 @@ npm run codes -- revoke "мама"   # відкликати: сповіщенн�
 
 ## Оновлення довідника адрес
 
-**Автоматично — GitHub Action** `.github/workflows/addresses.yml`: щопонеділка о 01:30 UTC (і вручну: Actions →
+**Автоматично — GitHub Action** `.github/workflows/addresses.yml`: раз на 2 дні о 12:00 UTC (непарні числа місяця; після 31-го — одразу 1-го) (і вручну: Actions →
 «Довідник адрес» → Run workflow). Він запускає `tools/crawl-runner.mjs` — той відкриває сайт ДТЕК у справжньому Chrome
 (Playwright; на сервері GitHub — з вікном у віртуальному дисплеї `xvfb`), проходить перевірку Incapsula як звичайний
 відвідувач і виконує в сторінці той самий `tools/crawl-addresses.js`. Якщо довідник змінився — комітить `data/addresses.json`
