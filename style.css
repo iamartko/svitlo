@@ -175,6 +175,11 @@ a { color: inherit; }
   border: 2px solid var(--alert-border); border-left-width: 6px;
 }
 .attention.alert .attention-label { color: inherit; }
+/* «сповіщення на паузі» — маленька позначка під адресою (як .badge); натискання пояснює */
+.push-paused {
+  display: inline-block; margin-top: 5px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
 /* Смуга на всю ширину картки «зараз», впритул до верхнього краю (картка має padding-top 16px і бокові 16px) */
 .now .suspended-note {
   display: block; margin: -16px -16px 12px; padding: 5px 12px;

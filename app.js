@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.36.3'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.37.0'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -946,10 +946,15 @@ async function toggleNotify() {
   }
 }
 
+/** Чи доступна користувачу функція сповіщень для цієї адреси (тоді видно дзвіночок). */
+function notifyAvailable(place) {
+  return Boolean(place && !place.transient && pushConfigured() && accessCode() && (pushSupported() || isIos));
+}
+
 function renderNotifyButton(place) {
   const btn = $('#notify');
   if (!btn) return;
-  btn.hidden = !place || place.transient || !pushConfigured() || !accessCode() || (!pushSupported() && !isIos);
+  btn.hidden = !notifyAvailable(place);
   const on = Boolean(place?.notify);
   btn.setAttribute('aria-pressed', String(on));
   const label = on ? 'Сповіщення увімкнено — натисніть, щоб вимкнути' : 'Сповіщати про вимкнення і появу світла: за 30 хв і в момент зміни';
@@ -1037,6 +1042,12 @@ function showMain() {
   });
   $('#remove').addEventListener('click', askRemove);
   $('#notify').addEventListener('click', toggleNotify);
+  $('#push-paused').addEventListener('click', () => {
+    // Повторне натискання ховає пояснення (як перемикач).
+    const text = 'Поки ДТЕК повідомляє, що графіки не діють, сповіщення за графіком не надсилаються. Коли графіки знову діятимуть — сповіщення відновляться самі.';
+    const msg = $('#notify-msg');
+    showNotifyMsg(!msg.hidden && msg.textContent === text ? '' : text);
+  });
   setupAccessForm();
   $('#confirm-no').addEventListener('click', () => { $('#confirm').hidden = true; });
   $('#confirm-yes').addEventListener('click', removeCurrent);
@@ -1234,6 +1245,8 @@ function renderMain() {
   const suspended = schedulesSuspended(attention);
   $('#attention').hidden = !attention;
   $('#attention').classList.toggle('alert', suspended); // графіки не діють — повідомлення червоним
+  // Сервер у цей час не надсилає сповіщень за графіком — кажемо про це тим, кому сповіщення доступні.
+  $('#push-paused').hidden = !(suspended && notifyAvailable(place)); // позначка під адресою
   $('#attention-text').textContent = attention;
 
   renderNow(today, tomorrow, Math.floor(ctx.nowMinutes / 30), suspended);

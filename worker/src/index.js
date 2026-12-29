@@ -4,7 +4,7 @@
 //   scheduled — у хвилини біля межі півгодини рахує, кому змінюється стан (за 30 хв і щойно), і надсилає Web Push;
 //               раз на годину (cron RECHECK_CRON) уточнює в YASNO черги адрес зі сповіщеннями.
 import { importVapidKey, sendPush, b64uToBytes } from './webpush.js';
-import { kyivParts, addDaysYmd, slotTime, indexFacts, daySchedule, worstState } from './schedule.js';
+import { kyivParts, addDaysYmd, slotTime, indexFacts, daySchedule, worstState, schedulesSuspended } from './schedule.js';
 
 const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv.json';
 const LEAD_MIN = 30;        // попереджаємо за 30 хв
@@ -471,6 +471,9 @@ async function runEvent(env, ev, budget, loadSchedule) {
   ).bind(ev.key).all()).results;
 
   const schedule = rows.length ? await loadSchedule() : null;
+  // Графіки не діють (екстрені відключення) — сповіщення «за графіком» вводили б в оману. Подію не закриваємо:
+  // якщо ДТЕК скасує екстрені відключення в межах вікна, наступна хвилина надішле як звичайно.
+  if (schedule && schedulesSuspended(schedule.attention?.text)) return { skipped: 'schedules suspended', key: ev.key };
   const facts = schedule ? indexFacts(schedule) : {};
   const nextYmd = addDaysYmd(ev.day.ymd, 1), nextWeekday = ev.day.weekday % 7 + 1;
   const cache = new Map();

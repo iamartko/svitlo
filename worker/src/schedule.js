@@ -59,3 +59,12 @@ const RANK = { none: -1, on: 0, maybe: 1, off: 2 };
 export function worstState(states) {
   return states.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'none');
 }
+
+/**
+ * Чи діють зараз графіки. ДТЕК повідомляє це лише текстом (kyiv.json → attention.text), напр.
+ * «…введені екстрені відключення… Графіки відключень при цьому не діють…». Та сама перевірка, що й у app.js.
+ */
+export function schedulesSuspended(text) {
+  const t = String(text || '').toLowerCase().replace(/\s+/g, ' ');
+  return /графік\S*( \S+){0,3} не діють/.test(t) || /екстрен\S* відключен/.test(t);
+}

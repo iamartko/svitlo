@@ -111,6 +111,14 @@ assert.equal(marked(), leadBefore);                                  // позн
 r = await runNotifications(env, kyiv(19, 1), fetchSchedule);
 assert.deepEqual(counts(r.now), [2, 1, 1, 0]);
 assert.equal(r.lead.skipped, 'done');
+// Графіки не діють (повідомлення ДТЕК про екстрені відключення) — нічого не надсилаємо і подію не закриваємо.
+const suspendedSchedule = { ...schedule, attention: { text: 'За наказом НЕК Укренерго введені екстрені відключення електроенергії.\nГрафіки відключень при цьому не діють.' } };
+const pushesBefore = pushes.length;
+r = await runNotifications(env, kyiv(20, 30), async () => new Response(JSON.stringify(suspendedSchedule)));
+assert.deepEqual([r.now.skipped, r.lead.skipped], ['schedules suspended', 'schedules suspended']);
+assert.equal(pushes.length, pushesBefore);
+// Звичайне повідомлення ДТЕК сповіщенням не заважає (перевіряємо на тій самій хвилині нижче).
+schedule.attention = { text: 'У Києві діють графіки стабілізаційних відключень.' };
 // 21:00 — світло повертається (попередження о 20:30).
 r = await runNotifications(env, kyiv(20, 30), fetchSchedule);
 assert.equal(r.now.sent, 0);
