@@ -175,9 +175,11 @@ a { color: inherit; }
   border: 2px solid var(--alert-border); border-left-width: 6px;
 }
 .attention.alert .attention-label { color: inherit; }
+/* Смуга на всю ширину картки «зараз», впритул до верхнього краю (картка має padding-top 16px і бокові 16px) */
 .now .suspended-note {
-  display: inline-block; margin: 0 0 8px; padding: 3px 10px; border-radius: 999px;
-  background: var(--alert-strong); color: #fff; font-size: 14px; font-weight: 700;
+  display: block; margin: -16px -16px 12px; padding: 5px 12px;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--alert-strong); color: #fff; font-size: 13px; font-weight: 700; line-height: 1.3;
 }
 .timeline.suspended { opacity: .55; }
 
