@@ -76,7 +76,17 @@ async function openShutdownsPage(page) {
       null, { timeout: 90_000, polling: 1000 });
       return true;
     } catch (err) {
+      const seen = await page.evaluate(() => ({
+        url: location.href,
+        jquery: typeof window.jQuery,
+        ajaxUrl: !!document.querySelector('meta[name="ajaxUrl"]'),
+        streets: [...document.scripts].some(s => s.textContent.includes('DisconSchedule.streets =')),
+        form: !!document.querySelector('#discon_form'),
+        scripts: document.scripts.length,
+        text: document.body ? document.body.innerText.replace(/\s+/g, ' ').slice(0, 200) : '',
+      })).catch(e => ({ error: e.message }));
       log(`Сторінка ДТЕК не відкрилась (спроба ${attempt}): ${err.message.split('\n')[0]}. Заголовок: «${await page.title().catch(() => '?')}»`);
+      log('Що є на сторінці:', JSON.stringify(seen));
       if (attempt === 3) { await dumpDebug(page, 'blocked'); return false; }
       await sleep(15_000 * attempt);
     }
