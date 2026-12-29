@@ -6,3 +6,7 @@ project-handbook/
 worker/node_modules/
 worker/.wrangler/
 worker/.dev.vars
+
+# Збір довідника адрес
+tools/node_modules/
+tools/.crawl-debug/

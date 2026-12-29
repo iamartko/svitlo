@@ -1,0 +1,74 @@
+# Автоматичне оновлення довідника адрес data/addresses.json з сайту ДТЕК.
+# Запускає tools/crawl-runner.mjs (справжній Chrome через Playwright, ~50 хв) і комітить файл, якщо він змінився.
+# GitHub Pages після коміту сам публікує новий довідник; застосунок бере його без зміни версії (sw.js його не кешує).
+#
+# Ручний запуск: Actions → «Довідник адрес» → Run workflow (можна вказати limit для пробного збору).
+# Якщо сайт ДТЕК не пускає сервери GitHub (Incapsula / закордонні IP), можна запускати на власному комп'ютері:
+# зареєструйте self-hosted runner і задайте змінну репозиторію CRAWL_RUNNER=self-hosted
+# (Settings → Secrets and variables → Actions → Variables).
+name: Довідник адрес
+
+on:
+  schedule:
+    - cron: '30 1 * * 1'   # щопонеділка о 01:30 UTC (03:30–04:30 за Києвом)
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Пробний збір лише N вулиць (порожньо — повний збір; пробний нічого не комітить)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: addresses
+  cancel-in-progress: false
+
+jobs:
+  crawl:
+    runs-on: ${{ vars.CRAWL_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Залежності
+        working-directory: tools
+        run: npm ci --no-audit --no-fund
+
+      - name: Збір (Linux — Chrome з вікном у віртуальному дисплеї)
+        if: runner.os == 'Linux'
+        id: crawl_linux
+        env:
+          CRAWL_LIMIT: ${{ inputs.limit }}
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x900x24" node tools/crawl-runner.mjs
+
+      - name: Збір (власний комп'ютер)
+        if: runner.os != 'Linux'
+        id: crawl_other
+        env:
+          CRAWL_LIMIT: ${{ inputs.limit }}
+        run: node tools/crawl-runner.mjs
+
+      - name: Знімки сторінки при помилці
+        if: failure() || inputs.limit != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: crawl-debug
+          path: tools/.crawl-debug/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Коміт довідника
+        if: inputs.limit == '' && (steps.crawl_linux.outputs.changed == 'true' || steps.crawl_other.outputs.changed == 'true')
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/addresses.json
+          git commit -m "Довідник адрес: оновлення $(date -u +%Y-%m-%d)"
+          git pull --rebase --autostash
+          git push

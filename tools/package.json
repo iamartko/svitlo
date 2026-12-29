@@ -1,0 +1,12 @@
+{
+  "name": "svitlo-tools",
+  "private": true,
+  "description": "Збір довідника адрес ДТЕК (tools/crawl-runner.mjs)",
+  "scripts": {
+    "crawl": "node crawl-runner.mjs",
+    "crawl:sample": "CRAWL_LIMIT=20 node crawl-runner.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.66.1"
+  }
+}

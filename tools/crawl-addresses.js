@@ -1,22 +1,34 @@
 /*
  * Збирає довідник «вулиця → будинок → черга» з сайту ДТЕК Київські електромережі.
  *
- * Як запустити:
+ * Як запустити вручну:
  *   1. Відкрийте https://www.dtek-kem.com.ua/ua/shutdowns у звичайному Chrome.
  *   2. Відкрийте DevTools → Console, вставте весь цей файл і натисніть Enter.
- *   3. Зачекайте (~2 590 вулиць × ~1.5 с ≈ 1¼ год). Прогрес видно в консолі.
+ *   3. Зачекайте ~50 хв (≈2 590 вулиць). Прогрес і орієнтовний час завершення видно в консолі.
  *   4. Наприкінці браузер завантажить файл addresses.json — покладіть його в data/addresses.json.
+ *
+ * Автоматично те саме робить tools/crawl-runner.mjs (Playwright) — його запускає GitHub Action
+ * .github/workflows/addresses.yml і сам комітить новий довідник.
  *
  * Якщо вкладку закрили — запустіть знову: прогрес зберігається в localStorage і збір продовжиться.
  * Зупинити: window.__svitloCrawl.stop = true
  * Тестовий запуск на N вулицях: перед вставкою виконайте window.__svitloCrawlLimit = 20
+ * Інший бюджет часу: window.__svitloCrawlOptions = { targetMinutes: 40 } (див. DEFAULTS нижче).
  *
  * Скрипт робить рівно ті самі запити, що й форма на сторінці (POST /ua/ajax, method=getHomeNum),
- * по одному на вулицю, з паузою між ними, щоб не навантажувати сайт.
+ * по одному на вулицю. Запити рівномірно розподілені на весь бюджет часу (targetMinutes):
+ * кожен наступний стартує через ~targetMinutes / кількість вулиць (±30 %), незалежно від того,
+ * скільки відповідає сайт, — тому загальний час передбачуваний. Одночасно в роботі не більше
+ * concurrency запитів; якщо через збої відстаємо від графіка, інтервал скорочується, але не нижче
+ * minIntervalMs, щоб не навантажувати сайт.
  */
 (async () => {
-  const DELAY_MS = 1000;          // пауза між запитами (у середньому 1.5 с разом із добавкою)
-  const JITTER_MS = 1000;         // випадкова добавка до паузи
+  const DEFAULTS = {
+    targetMinutes: 50,     // бюджет на повний збір (≈1.16 с на вулицю); з повторами й запуском — до години
+    concurrency: 2,        // скільки запитів може бути «в дорозі» одночасно (щоб повільні відповіді не з'їдали час)
+    minIntervalMs: 700,    // найменший проміжок між стартами запитів
+  };
+  const opts = Object.assign({}, DEFAULTS, window.__svitloCrawlOptions || {});
   const MAX_RETRIES = 3;
   const MAX_CONSECUTIVE_FAILS = 8; // імовірно, нас заблокували — зупиняємось
   const LS_KEY = 'svitlo.crawl.progress.v1';
@@ -26,7 +38,10 @@
     return;
   }
   const ajaxUrl = document.querySelector('meta[name="ajaxUrl"]')?.content;
-  const inline = [...document.scripts].map(s => s.textContent).find(t => t.includes('DisconSchedule.streets ='));
+  // Пропускаємо сам цей скрипт, якщо його вставлено тегом <script> (crawl-runner.mjs): у ньому теж є цей рядок.
+  const self = document.currentScript;
+  const inline = [...document.scripts].filter(s => s !== self).map(s => s.textContent)
+    .find(t => t.includes('DisconSchedule.streets ='));
   if (!ajaxUrl || !inline) {
     console.error('[svitlo] Не знайдено список вулиць або ajaxUrl — структура сайту змінилась.');
     return;
@@ -37,6 +52,7 @@
 
   const saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
   const progress = saved && saved.total === streets.length ? saved : { total: streets.length, done: {}, failed: [] };
+  progress.failed = []; // невдалі минулого запуску немає в done — їх буде запитано ще раз
   const state = window.__svitloCrawl = { stop: false, progress, total: streets.length, finished: false, error: null };
 
   const limit = Number(window.__svitloCrawlLimit) || streets.length;
@@ -51,12 +67,35 @@
     }, resolve, 'JSON').fail(xhr => reject(new Error('HTTP ' + xhr.status)));
   });
 
+  // Графік стартів: базовий інтервал — бюджет на всі вулиці міста; дедлайн — для тих, що залишились
+  // (тож продовження після перерви йде тим самим темпом, а не розтягується на весь бюджет).
+  const baseInterval = opts.targetMinutes * 60000 / streets.length;
+  const startedAt = Date.now();
+  const deadline = startedAt + todo.length * baseInterval;
+  let nextAt = startedAt;
+  let notStarted = todo.length;
+  const takeSlot = async () => {
+    const now = Date.now();
+    const at = Math.max(now, nextAt);
+    const catchUp = (deadline - at) / Math.max(1, notStarted);
+    const interval = Math.max(opts.minIntervalMs, Math.min(baseInterval, catchUp));
+    nextAt = at + interval * (0.7 + Math.random() * 0.6);
+    if (at > now) await sleep(at - now);
+  };
+  const fmtMin = ms => Math.max(0, Math.round(ms / 60000)) + ' хв';
+  console.log(`[svitlo] Темп: ~${(baseInterval / 1000).toFixed(2)} с на вулицю, до ${opts.concurrency} запитів одночасно, ` +
+    `орієнтовно ${fmtMin(deadline - startedAt)}.`);
+
   let consecutiveFails = 0;
-  for (let i = 0; i < todo.length; i++) {
-    if (state.stop) { console.warn('[svitlo] Зупинено вручну.'); break; }
-    const street = todo[i];
-    let ok = false;
-    for (let attempt = 1; attempt <= MAX_RETRIES && !ok; attempt++) {
+  let finishedCount = 0;
+  let nextIndex = 0;
+  const halted = () => state.stop || state.error;
+
+  const crawlStreet = async street => {
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      if (halted()) return null;
+      if (attempt === 1) notStarted--;
+      await takeSlot();
       try {
         const ans = await request(street);
         if (!ans || ans.result !== true) throw new Error('result=false');
@@ -64,30 +103,42 @@
         for (const [house, info] of Object.entries(ans.data || {})) {
           houses[house] = (info && Array.isArray(info.sub_type_reason)) ? info.sub_type_reason : [];
         }
-        progress.done[street] = houses;
-        ok = true;
+        return houses;
       } catch (err) {
         console.warn(`[svitlo] ${street}: спроба ${attempt} — ${err.message}`);
-        await sleep(3000 * attempt);
+        if (attempt < MAX_RETRIES) await sleep(3000 * attempt);
       }
     }
-    if (ok) {
-      consecutiveFails = 0;
-    } else {
-      progress.failed.push(street);
-      if (++consecutiveFails >= MAX_CONSECUTIVE_FAILS) {
-        state.error = 'Забагато помилок поспіль — імовірно, сайт обмежив запити. Спробуйте пізніше (прогрес збережено).';
-        console.error('[svitlo] ' + state.error);
-        break;
+    return null;
+  };
+
+  const worker = async () => {
+    while (!halted() && nextIndex < todo.length) {
+      const street = todo[nextIndex++];
+      const houses = await crawlStreet(street);
+      if (houses) {
+        progress.done[street] = houses;
+        consecutiveFails = 0;
+      } else if (!halted()) {
+        progress.failed.push(street);
+        if (++consecutiveFails >= MAX_CONSECUTIVE_FAILS) {
+          state.error = 'Забагато помилок поспіль — імовірно, сайт обмежив запити. Спробуйте пізніше (прогрес збережено).';
+          console.error('[svitlo] ' + state.error);
+        }
+      }
+      finishedCount++;
+      if (finishedCount % 10 === 0 || finishedCount === todo.length) {
+        localStorage.setItem(LS_KEY, JSON.stringify(progress));
+        const n = Object.keys(progress.done).length;
+        const elapsed = Date.now() - startedAt;
+        const eta = elapsed / finishedCount * (todo.length - finishedCount);
+        console.log(`[svitlo] ${n}/${streets.length} (${Math.round(n / streets.length * 100)}%) — ${street}; ` +
+          `минуло ${fmtMin(elapsed)}, залишилось ~${fmtMin(eta)}`);
       }
     }
-    if (i % 10 === 0 || i === todo.length - 1) {
-      localStorage.setItem(LS_KEY, JSON.stringify(progress));
-      const n = Object.keys(progress.done).length;
-      console.log(`[svitlo] ${n}/${streets.length} (${Math.round(n / streets.length * 100)}%) — ${street}`);
-    }
-    await sleep(DELAY_MS + Math.random() * JITTER_MS);
-  }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.concurrency, todo.length)) }, worker));
+  if (state.stop) console.warn('[svitlo] Зупинено вручну.');
   localStorage.setItem(LS_KEY, JSON.stringify(progress));
 
   // Компактний формат: черги — індекси в масиві groups.
@@ -129,7 +180,7 @@
     a.click();
     a.remove();
     if (complete) localStorage.removeItem(LS_KEY);
-  } else {
+  } else if (!complete && !window.__svitloCrawlLimit) {
     console.warn('[svitlo] Збір не завершено — запустіть скрипт ще раз, щоб продовжити.');
   }
 })();
