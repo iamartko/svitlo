@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.38.0'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.38.1'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -1466,7 +1466,8 @@ async function shareOrCopy({ title, text, url, copiedMsg = 'Посилання �
   $(fallback).hidden = true;
   if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
     try {
-      await navigator.share({ title, text, url });
+      // iOS: пункт «Скопіювати» в меню «Поділитися» бере лише text і відкидає url — тому там посилання йде в кінці тексту.
+      await navigator.share(isIos && text ? { title, text: text + '\n' + url } : { title, text, url });
       return;
     } catch (err) {
       if (err && err.name === 'AbortError') return; // користувач закрив меню — нічого не робимо

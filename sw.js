@@ -1,7 +1,7 @@
 // Офлайн-кеш оболонки сторінки. Дані графіка кешуються в localStorage (app.js).
 // Номер версії (x.y.z) міняти лише через tools/bump-version.sh — він оновлює і app.js, і index.html.
-const CACHE = 'svitlo-1.38.0';
-const SHELL = ['./', 'index.html', 'style.css?v=1.38.0', 'app.js?v=1.38.0', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/badge-96.png'];
+const CACHE = 'svitlo-1.38.1';
+const SHELL = ['./', 'index.html', 'style.css?v=1.38.1', 'app.js?v=1.38.1', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
