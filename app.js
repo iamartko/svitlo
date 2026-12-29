@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.35.2'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.36.0'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -1229,9 +1229,16 @@ function renderMain() {
   const today = daySchedule(ctx.now.ymd, ctx.now.weekday, group);
   const tomorrow = daySchedule(ctx.tomorrowYmd, ctx.tomorrowWeekday, group);
 
-  renderNow(today, tomorrow, Math.floor(ctx.nowMinutes / 30));
+  const attention = schedule?.attention?.text || '';
+  const suspended = schedulesSuspended(attention);
+  $('#attention').hidden = !attention;
+  $('#attention').classList.toggle('alert', suspended); // графіки не діють — повідомлення червоним
+  $('#attention-text').textContent = attention;
 
-  $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(ctx.now.ymd), kindBadge(today.kind));
+  renderNow(today, tomorrow, Math.floor(ctx.nowMinutes / 30), suspended);
+
+  const offBadge = suspended ? el('span', { class: 'badge suspended' }, 'не діє') : '';
+  $('#today-title').replaceChildren('Сьогодні, ' + formatDayTitle(ctx.now.ymd), kindBadge(today.kind), offBadge);
   renderTimeline($('#today'), today, ctx.nowMinutes);
   renderDaySummary($('#today-summary'), today);
   renderPeriods($('#today-list'), today, Math.floor(ctx.nowMinutes / 30));
@@ -1240,10 +1247,7 @@ function renderMain() {
   renderTimeline($('#tomorrow'), tomorrow, null);
   renderDaySummary($('#tomorrow-summary'), tomorrow);
   renderPeriods($('#tomorrow-list'), tomorrow, null);
-
-  const attention = schedule?.attention?.text;
-  $('#attention').hidden = !attention;
-  $('#attention-text').textContent = attention || '';
+  $('#today').classList.toggle('suspended', suspended);
 
   const parts = [];
   if (schedule?.fact?.update) parts.push('Графік ДТЕК оновлено: ' + schedule.fact.update + '.');
@@ -1275,7 +1279,16 @@ function kindBadge(kind) {
   return el('span', { class: 'badge' }, kind === 'plan' ? 'плановий графік' : 'ще не опубліковано');
 }
 
-function renderNow(today, tomorrow, slot) {
+/**
+ * Чи діють зараз графіки. ДТЕК пише про це лише текстом у повідомленні (kyiv.json → attention.text),
+ * напр. «…введені екстрені відключення… Графіки відключень при цьому не діють…».
+ */
+function schedulesSuspended(text) {
+  const t = String(text || '').toLowerCase().replace(/\s+/g, ' ');
+  return /графік\S*( \S+){0,3} не діють/.test(t) || /екстрен\S* відключен/.test(t);
+}
+
+function renderNow(today, tomorrow, slot, suspended = false) {
   const box = $('#now');
   const all = [...today.slots, ...tomorrow.slots];
   const state = all[slot];
@@ -1290,7 +1303,9 @@ function renderNow(today, tomorrow, slot) {
   box.className = 'card now ' + (state || 'unknown');
   const icon = el('div', { class: 'icon' });
   icon.innerHTML = t.icon; // статичні SVG-константи, не дані користувача
-  box.replaceChildren(icon, el('div', { class: 'state' }, t.title));
+  const title = suspended && state !== 'none' ? 'За графіком: ' + t.title.charAt(0).toLowerCase() + t.title.slice(1) : t.title;
+  box.replaceChildren(icon, el('div', { class: 'state' }, title));
+  if (suspended) box.prepend(el('div', { class: 'suspended-note' }, '⚠️ Графік зараз не діє'));
 
   if (state === 'none') {
     box.append(el('div', { class: 'next' }, 'Графік для цієї черги зараз не опубліковано.'));

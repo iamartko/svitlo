@@ -12,6 +12,10 @@
   --banner-bg: #eff6ff;
   --banner-text: #1e3a8a;
   --banner-border: #bfdbfe;
+  --alert-bg: #fef2f2;
+  --alert-text: #7f1d1d;
+  --alert-border: #f87171;
+  --alert-strong: #dc2626;
   color-scheme: light;
 }
 /* Темна тема: вибрана вручну (data-theme="dark") або системна, якщо вручну не вибрано «світлу». */
@@ -25,6 +29,10 @@
   --banner-bg: #172554;
   --banner-text: #dbeafe;
   --banner-border: #1e3a8a;
+  --alert-bg: #3b0d0d;
+  --alert-text: #fee2e2;
+  --alert-border: #b91c1c;
+  --alert-strong: #b91c1c;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -38,6 +46,10 @@
     --banner-bg: #172554;
     --banner-text: #dbeafe;
     --banner-border: #1e3a8a;
+  --alert-bg: #3b0d0d;
+  --alert-text: #fee2e2;
+  --alert-border: #b91c1c;
+  --alert-strong: #b91c1c;
     color-scheme: dark;
   }
 }
@@ -156,6 +168,19 @@ a { color: inherit; }
 }
 .attention-label { display: block; font-weight: 600; color: var(--text); margin-bottom: 2px; }
 .attention p { margin: 0; }
+
+/* Графіки не діють (екстрені відключення) — повідомлення ДТЕК червоним */
+.attention.alert {
+  background: var(--alert-bg); color: var(--alert-text);
+  border: 2px solid var(--alert-border); border-left-width: 6px;
+}
+.attention.alert .attention-label { color: inherit; }
+.now .suspended-note {
+  display: inline-block; margin: 0 0 8px; padding: 3px 10px; border-radius: 999px;
+  background: var(--alert-strong); color: #fff; font-size: 14px; font-weight: 700;
+}
+.badge.suspended { background: var(--alert-strong); color: #fff; }
+.timeline.suspended { opacity: .55; }
 
 .timeline {
   display: grid;
