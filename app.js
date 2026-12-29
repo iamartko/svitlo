@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.37.0'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.37.1'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -566,7 +566,8 @@ async function showSetup(opts = { mode: 'add' }) {
       directory._names = Object.keys(directory.streets);
       directory._norm = directory._names.map(normalizeText);
     }
-    $('#data-date').textContent = 'Довідник адрес від ' + directory.updated + ' (' + directory._names.length + ' вулиць).';
+    const updated = String(directory.updated || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1'); // 2026-12-29 → 29.12.2026
+    $('#data-date').textContent = 'Довідник адрес від ' + updated + ' (' + directory._names.length + ' вулиць).';
   } catch {
     streetInput.disabled = true;
     streetInput.placeholder = 'Довідник адрес недоступний';
