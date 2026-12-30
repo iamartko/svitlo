@@ -11,7 +11,7 @@ const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-d
 const DIRECTORY_URL = 'data/addresses.json';
 const TZ = 'Europe/Kyiv';
 const MAX_PLACES = 5;
-const APP_VERSION = '1.40.0'; // міняти лише через tools/bump-version.sh x.y.z
+const APP_VERSION = '1.40.1'; // міняти лише через tools/bump-version.sh x.y.z
 const LS_PLACES = 'svitlo.places';
 const LS_ACTIVE = 'svitlo.active';
 const LS_LEGACY_SELECTION = 'svitlo.selection'; // формат першої версії — одна адреса
@@ -1293,6 +1293,8 @@ function renderMain() {
   const suspended = schedulesSuspended(attention);
   $('#attention').hidden = !attention;
   $('#attention').classList.toggle('alert', suspended); // графіки не діють — повідомлення червоним
+  // У резервних даних текст пише дзеркало, а не ДТЕК.
+  $('#attention-label').textContent = schedule?.meta?.fallback ? '📢 Повідомлення' : '📢 Повідомлення від ДТЕК';
   $('#attention-text').textContent = attention;
 
   renderNow(today, tomorrow, Math.floor(ctx.nowMinutes / 30), suspended);
@@ -1309,9 +1311,22 @@ function renderMain() {
   $('#today').classList.toggle('suspended', suspended);
 
   const parts = [];
-  if (schedule?.fact?.update) parts.push('Графік ДТЕК оновлено: ' + schedule.fact.update + '.');
+  parts.push(...updatedText(schedule));
   if (schedule?._offline) parts.push('Немає зв’язку — показано збережені дані.');
   $('#updated').textContent = parts.join(' ');
+}
+
+/** Коли оновлено графік: дата від ДТЕК, а якщо її немає — час, коли дані отримало дзеркало. */
+function updatedText(data) {
+  if (data?.fact?.update) return ['Графік ДТЕК оновлено: ' + data.fact.update + '.'];
+  const received = new Date(data?.lastUpdated || NaN);
+  if (isNaN(received)) return [];
+  const { ymd, hour, minute } = kyivParts(received);
+  const time = [hour, minute].map(n => String(n).padStart(2, '0')).join(':');
+  return [
+    `Дані отримано: ${ymd.split('-').reverse().join('.')} ${time}.`,
+    data.meta?.fallback ? 'Це резервні дані, час оновлення від ДТЕК невідомий.' : 'Час оновлення від ДТЕК невідомий.',
+  ];
 }
 
 function askRemove() {

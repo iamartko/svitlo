@@ -19,7 +19,7 @@
       if (localStorage.getItem('svitlo.textSize') === 'compact') document.documentElement.setAttribute('data-text', 'compact');
     } catch (e) {}
   </script>
-  <link rel="stylesheet" href="style.css?v=1.40.0">
+  <link rel="stylesheet" href="style.css?v=1.40.1">
 </head>
 <body>
   <main id="app" aria-live="polite">
@@ -160,7 +160,7 @@
     </section>
 
     <aside id="attention" class="attention" hidden>
-      <span class="attention-label">📢 Повідомлення від ДТЕК</span>
+      <span id="attention-label" class="attention-label">📢 Повідомлення від ДТЕК</span>
       <p id="attention-text"></p>
     </aside>
 
@@ -237,6 +237,6 @@
     </footer>
   </template>
 
-  <script src="app.js?v=1.40.0" defer></script>
+  <script src="app.js?v=1.40.1" defer></script>
 </body>
 </html>
