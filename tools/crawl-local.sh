@@ -59,8 +59,8 @@ fi
 
 git --no-pager diff --stat -- "$FILE"
 [[ -t 0 ]] || { echo "Довідник оновлено, але не закомічено (неінтерактивний запуск)."; exit 0; }
-read -r -p "Закомітити й запушити новий довідник у main? [т/N] " answer
-if [[ ! "$answer" =~ ^([тТyY]|так|yes)$ ]]; then
+read -r -p "Закомітити й запушити новий довідник у main? [y/N] " answer
+if [[ ! "$answer" =~ ^([yY]|yes)$ ]]; then
   echo "Не комічу. Файл оновлено локально: $FILE"
   exit 0
 fi
