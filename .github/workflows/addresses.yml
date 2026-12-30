@@ -3,20 +3,19 @@
 # GitHub Pages після коміту сам публікує новий довідник; застосунок бере його без зміни версії (sw.js його не кешує).
 #
 # Ручний запуск: Actions → «Довідник адрес» → Run workflow (можна вказати limit для пробного збору).
-# Якщо сайт ДТЕК не пускає сервери GitHub (Incapsula / закордонні IP), можна запускати на власному комп'ютері:
-# зареєструйте self-hosted runner і задайте змінну репозиторію CRAWL_RUNNER=self-hosted
-# (Settings → Secrets and variables → Actions → Variables).
+# Якщо сайт ДТЕК не пускає сервери GitHub (Incapsula / закордонні IP), той самий збір можна запустити
+# на власному комп'ютері: tools/crawl-local.sh (див. README).
 name: Довідник адрес
 # Пробні запуски підписані окремо, щоб перевірка нижче не вважала їх повним збором.
 run-name: ${{ inputs.limit != '' && format('Довідник адрес (пробний, {0} вулиць)', inputs.limit) || 'Довідник адрес' }}
 
 on:
   schedule:
-    # Раз на 2 дні (1, 3, 5… число місяця; після 31-го — одразу 1-го), з двома запасними спробами.
-    # Incapsula іноді блокує окремі сервери GitHub; запасний запуск потрапить на інший сервер.
-    # Якщо збір уже вдався, запасні запуски одразу завершуються (див. job «check»).
+    # Раз на 2 дні (1, 3, 5… число місяця; після 31-го — одразу 1-го), шість спроб протягом дня.
+    # Incapsula іноді блокує окремі сервери GitHub; наступна спроба потрапить на інший сервер.
+    # Щойно збір цього дня вдався, решта спроб одразу завершуються (див. job «check»).
     # GitHub може запускати їх із затримкою на години — це нормально.
-    - cron: '0 12,15,18 */2 * *'  # 12:00, 15:00, 18:00 UTC
+    - cron: '0 6,9,12,15,18,21 */2 * *'  # 06:00, 09:00, 12:00, 15:00, 18:00, 21:00 UTC
   workflow_dispatch:
     inputs:
       limit:
@@ -33,8 +32,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Запуск за розкладом пропускається, якщо повний збір уже вдався за останні 20 годин
-  # (тобто в цьому ж циклі: наступний цикл — через 48 год). Ручний запуск виконується завжди.
+  # Запуск за розкладом пропускається, якщо повний збір уже вдався в цю добу (UTC).
+  # Запуск до 06:00 UTC — це спроба вчорашнього дня, яку GitHub запустив із запізненням, тож для неї
+  # рахується вчорашня доба. Ручний запуск виконується завжди.
   check:
     runs-on: ubuntu-latest
     outputs:
@@ -46,7 +46,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          if [ "$(date -u +%H)" -lt 6 ]; then since=$(date -u -d yesterday +%Y-%m-%dT00:00:00Z)
+          else since=$(date -u +%Y-%m-%dT00:00:00Z); fi
           n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow addresses.yml --status success --limit 30 \
                 --json displayTitle,createdAt \
                 --jq "[.[] | select(.displayTitle == \"Довідник адрес\" and .createdAt >= \"$since\")] | length")
@@ -61,7 +62,7 @@ jobs:
   crawl:
     needs: check
     if: needs.check.outputs.skip != 'true'
-    runs-on: ${{ vars.CRAWL_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -74,19 +75,11 @@ jobs:
         working-directory: tools
         run: npm ci --no-audit --no-fund
 
-      - name: Збір (Linux — Chrome з вікном у віртуальному дисплеї)
-        if: runner.os == 'Linux'
-        id: crawl_linux
+      - name: Збір (Chrome з вікном у віртуальному дисплеї)
+        id: crawl
         env:
           CRAWL_LIMIT: ${{ inputs.limit }}
         run: xvfb-run --auto-servernum --server-args="-screen 0 1366x900x24" node tools/crawl-runner.mjs
-
-      - name: Збір (власний комп'ютер)
-        if: runner.os != 'Linux'
-        id: crawl_other
-        env:
-          CRAWL_LIMIT: ${{ inputs.limit }}
-        run: node tools/crawl-runner.mjs
 
       - name: Знімки сторінки при помилці
         if: failure() || inputs.limit != ''
@@ -99,7 +92,7 @@ jobs:
           retention-days: 7
 
       - name: Коміт довідника
-        if: inputs.limit == '' && (steps.crawl_linux.outputs.changed == 'true' || steps.crawl_other.outputs.changed == 'true')
+        if: inputs.limit == '' && steps.crawl.outputs.changed == 'true'
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

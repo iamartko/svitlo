@@ -49,7 +49,7 @@
 - `index.html`, `style.css`, `app.js` — сторінка (без збірки, чистий JS).
 - `manifest.webmanifest`, `sw.js`, `icons/` — встановлення на головний екран і робота без інтернету (показує останні збережені дані).
 - `data/addresses.json` — довідник адрес.
-- `tools/crawl-addresses.js` — збирач довідника (у консолі браузера); `tools/crawl-runner.mjs` — його автоматичний запуск у Chrome (Playwright), `.github/workflows/addresses.yml` — запуск на GitHub раз на 2 дні.
+- `tools/crawl-addresses.js` — збирач довідника (у консолі браузера); `tools/crawl-runner.mjs` — його автоматичний запуск у Chrome (Playwright), `.github/workflows/addresses.yml` — запуск на GitHub раз на 2 дні, `tools/crawl-local.sh` — запуск на власному комп'ютері.
 - `tools/bump-version.sh x.y.z` — нова версія сайту (x — велика переробка, y — нова можливість, z — виправлення): міняє номер у `app.js` (напис «версія …» унизу), `sw.js` (назва кешу) і `index.html` (`?v=` у посиланнях на файли). Після публікації застосунок на телефоні сам один раз перезавантажується на нову версію.
 - `worker/` — сервер push-сповіщень (Cloudflare Workers + D1).
 
@@ -124,7 +124,7 @@ npm run codes -- revoke "мама"   # відкликати: сповіщенн�
 
 ## Оновлення довідника адрес
 
-**Автоматично — GitHub Action** `.github/workflows/addresses.yml`: раз на 2 дні о 12:00 UTC (непарні числа місяця; після 31-го — одразу 1-го), із запасними спробами о 15:00 і 18:00 UTC: Incapsula іноді блокує окремі сервери GitHub, а запасна спроба потрапляє на інший. Якщо збір у цьому циклі вже вдався, запасні спроби одразу завершуються. GitHub може запускати їх із затримкою на кілька годин (і вручну: Actions →
+**Автоматично — GitHub Action** `.github/workflows/addresses.yml`: раз на 2 дні (непарні числа місяця; після 31-го — одразу 1-го), із шістьма спробами протягом дня — о 06:00, 09:00, 12:00, 15:00, 18:00 і 21:00 UTC: Incapsula іноді блокує окремі сервери GitHub, а наступна спроба потрапляє на інший. Щойно збір цього дня (за UTC) вдався, решта спроб одразу завершуються. GitHub може запускати їх із затримкою на кілька годин (і вручну: Actions →
 «Довідник адрес» → Run workflow). Він запускає `tools/crawl-runner.mjs` — той відкриває сайт ДТЕК у справжньому Chrome
 (Playwright; на сервері GitHub — з вікном у віртуальному дисплеї `xvfb`), проходить перевірку Incapsula як звичайний
 відвідувач і виконує в сторінці той самий `tools/crawl-addresses.js`. Якщо довідник змінився — комітить `data/addresses.json`
@@ -140,17 +140,18 @@ npm run codes -- revoke "мама"   # відкликати: сповіщенн�
   тоді назви вулиць беруться з поточного `data/addresses.json` (нові вулиці так не додаються).
 - Пробний збір: Run workflow з `limit` = 20 (нічого не комітить, результат — в артефакті).
 - Якщо сайт ДТЕК не пускає сервери GitHub (Incapsula або блокування закордонних IP — запуск завершиться
-  «сайт ДТЕК не пустив»), той самий workflow можна запускати на власному комп'ютері: зареєструйте
-  [self-hosted runner](https://docs.github.com/actions/hosting-your-own-runners) і задайте змінну репозиторію
-  `CRAWL_RUNNER=self-hosted` (Settings → Secrets and variables → Actions → Variables). Потрібен встановлений Google Chrome.
+  «сайт ДТЕК не пустив»), той самий збір можна запустити на власному комп'ютері — див. нижче.
 
-Локально без GitHub:
+**На власному комп'ютері** (потрібні Node.js 18+ і Google Chrome):
 
 ```bash
-cd tools && npm install
-npm run crawl:sample        # 20 вулиць → tools/.crawl-debug/addresses.sample.json
-npm run crawl               # повний збір → data/addresses.json
+tools/crawl-local.sh        # повний збір (~50 хв) → data/addresses.json, потім питає, чи комітити й пушити
+tools/crawl-local.sh 20     # пробний збір 20 вулиць → tools/.crawl-debug/addresses.sample.json
 ```
+
+Скрипт сам підтягує свіжий репозиторій і залежності, не дає комп'ютеру заснути під час збору (`caffeinate`),
+показує, що змінилось, і після підтвердження комітить і пушить `data/addresses.json` (лише з акаунта `iamartko`).
+Під час збору відкрите вікно Chrome закривати не можна.
 
 Змінні: `CRAWL_TARGET_MINUTES` (бюджет, 50), `CRAWL_CONCURRENCY` (2), `CRAWL_PASSES` (3), `CRAWL_LIMIT`, `HEADLESS=1`.
 
