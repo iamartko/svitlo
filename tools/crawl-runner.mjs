@@ -43,6 +43,8 @@ const MIN_SHARE_OF_PREVIOUS = 0.95;   // вулиць і будинків — н
 const MAX_MISSING_SHARE = 0.02;       // вулиць, які так і не вдалося зібрати, — не більше 2 % (беремо з попереднього)
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+/** «57/2582 (2%)»; округлюємо вниз, щоб 100% було лише тоді, коли зібрано все. */
+const progressText = (done, total) => `${done}/${total} (${total ? Math.floor(done / total * 100) : 0}%)`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function launch() {
@@ -127,7 +129,7 @@ async function runPass(page, pass, previous) {
     }
     if (s.finished) break;
     if (Date.now() - lastLogged > 60_000) {
-      log(`Прохід ${pass}: ${s.done}/${s.total}`);
+      log(`Прохід ${pass}: ${progressText(s.done, LIMIT ? Math.min(LIMIT, s.total) : s.total)}`);
       lastLogged = Date.now();
     }
   }
@@ -217,7 +219,7 @@ async function main() {
       run = await runPass(page, pass, previous);
       const wanted = LIMIT ? Math.min(LIMIT, run.total) : run.total;
       const missing = wanted - run.done.length;
-      log(`Прохід ${pass}: зібрано ${run.done.length}/${wanted}${run.error ? '; ' + run.error : ''}`);
+      log(`Прохід ${pass}: зібрано ${progressText(run.done.length, wanted)}${run.error ? '; ' + run.error : ''}`);
       if (missing <= 0) break;
       if (pass < PASSES) await sleep(run.error ? 5 * 60_000 : 30_000); // після обмеження частоти — довша пауза
     }
