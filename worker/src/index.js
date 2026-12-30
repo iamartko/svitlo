@@ -179,9 +179,13 @@ async function vapidFromEnv(env) {
 const YASNO_API = 'https://app.yasno.ua/api/blackout-service/public/shutdowns/addresses/v2';
 const YASNO_KYIV = { regionId: '25', dsoId: '902' };
 // Власний кеш відповідей YASNO в D1 (кеш Cloudflare для fetch на workers.dev не працює): скільки б телефонів
-// не питали одну адресу, до YASNO йде один запит за TTL. id вулиць і будинків майже не змінюються, черги — частіше.
+// не питали одну адресу, до YASNO йде один запит за TTL. id вулиць і будинків змінюються рідко, але змінюються (30.12.2026 YASNO перенумерував
+// базу), тому тримаємо їх добу, а якщо за ними нічого не знайшлось — шукаємо заново (див. lookupGroups).
 const HOUR_MS = 60 * 60 * 1000;
-const YASNO_TTL = { '/streets': 7 * 24 * HOUR_MS, '/houses': 7 * 24 * HOUR_MS, '/group': 3 * HOUR_MS };
+const YASNO_TTL = { '/streets': 24 * HOUR_MS, '/houses': 24 * HOUR_MS, '/group': 3 * HOUR_MS };
+const YASNO_ID_RETRY_MS = 3 * HOUR_MS;    // за збереженими id нічого не знайшлось — беремо не старіші за це
+const YASNO_STALE_GROUP_MS = 12 * HOUR_MS; // YASNO недоступний: старішу чергу не видаємо за актуальну
+const YASNO_CACHE_VERSION = '#2';         // змінити, щоб не використовувати все збережене раніше
 const YASNO_COOLDOWN_MS = 30 * 60 * 1000; // YASNO відповів 403/429 чи сторінкою захисту від ботів — пауза
 const INPUT_SUFFIX = /\s*ввод\s*\d+\s*$/i;
 const LATIN_TO_CYR = { a: 'а', b: 'б', v: 'в', g: 'г', d: 'д', e: 'е' };
@@ -195,19 +199,20 @@ const cleanList = data => (Array.isArray(data) ? data.filter(x => x && Number.is
 
 /**
  * Запит до YASNO через кеш у D1. Якщо YASNO нас обмежує (403/429 або HTML-сторінка захисту замість JSON) —
- * 30 хв не звертаємось до нього взагалі: віддаємо збережене (навіть застаріле) або 503, і сайт працює за довідником.
+ * 30 хв не звертаємось до нього взагалі: віддаємо збережене (чергу — не старішу за 12 год) або 503, і сайт
+ * працює за довідником. «Не знайдено» (404) — не збій: повертаємо null, щоб шукати адресу заново.
  */
-async function yasno(env, path, params) {
+async function yasno(env, path, params, maxAge = Infinity) {
   const url = new URL(YASNO_API + path);
   const all = { ...YASNO_KYIV, ...params };
   for (const k of Object.keys(all).sort()) url.searchParams.set(k, all[k]);
-  const key = path + url.search;
+  const key = path + url.search + YASNO_CACHE_VERSION;
   const db = env.DB;
   const now = Date.now();
   const cached = await db.prepare('SELECT body, fetched_at FROM yasno_cache WHERE key = ?').bind(key).first();
-  if (cached && now - cached.fetched_at < YASNO_TTL[path]) return cleanList(JSON.parse(cached.body));
+  if (cached && now - cached.fetched_at < Math.min(YASNO_TTL[path], maxAge)) return cleanList(JSON.parse(cached.body));
   const stale = () => {
-    if (cached) return cleanList(JSON.parse(cached.body));
+    if (cached && (path !== '/group' || now - cached.fetched_at < YASNO_STALE_GROUP_MS)) return cleanList(JSON.parse(cached.body));
     throw new HttpError(503, 'yasno unavailable');
   };
   const pause = await db.prepare("SELECT value FROM meta WHERE key = 'yasno_pause_until'").first();
@@ -219,6 +224,10 @@ async function yasno(env, path, params) {
   } catch (err) {
     console.warn('yasno fetch', err.message);
     return stale(); // мережева помилка — без паузи, спробуємо наступного разу
+  }
+  if (res.status === 404) {
+    const problem = await res.json().catch(() => null);
+    if (problem?.code === 'EntryNotFound') return null;
   }
   if (res.ok) {
     try { data = await res.json(); } catch { data = undefined; } // HTML замість JSON — сторінка захисту від ботів
@@ -243,11 +252,11 @@ function param(url, name, max, min = 1) {
 }
 
 /** Вулиця YASNO з тією ж назвою, що й у довіднику ДТЕК («просп. Берестейський»), або null. */
-async function findStreet(env, name) {
+async function findStreet(env, name, maxAge) {
   const want = normStreet(name);
   const core = name.replace(/^\S+\.\s*/, ''); // без «вул.», якщо за повною назвою не знайшлось
   for (const query of core && core !== name ? [name, core] : [name]) {
-    const hit = (await yasno(env, '/streets', { query })).find(x => normStreet(x.value) === want);
+    const hit = (await yasno(env, '/streets', { query }, maxAge) || []).find(x => normStreet(x.value) === want);
     if (hit) return hit;
   }
   return null;
@@ -257,11 +266,11 @@ async function findStreet(env, name) {
  * Будинок і всі його вводи. Пошук YASNO — за підрядком і не більше 20 результатів, тож пробуємо по черзі:
  * номер як є, без крапок і пробілів («26/К.2» → «26/К2»), лише числову частину («26»).
  */
-async function findHouses(env, streetId, house) {
+async function findHouses(env, streetId, house, maxAge) {
   const want = normHouse(house);
   const queries = [...new Set([house, house.replace(/[\s.]+/g, ''), (house.match(/^\d+/) || [house])[0]])];
   for (const query of queries) {
-    const hits = (await yasno(env, '/houses', { streetId, query })).filter(x => normHouse(houseBase(x.value)) === want);
+    const hits = (await yasno(env, '/houses', { streetId, query }, maxAge) || []).filter(x => normHouse(houseBase(x.value)) === want);
     if (hits.length) return hits;
   }
   return [];
@@ -273,16 +282,24 @@ const byGroup = (a, b) => {
   return a1 - b1 || a2 - b2;
 };
 
-/** Актуальні черги адреси з YASNO (['GPV1.1', 'GPV33.1']) або null, якщо YASNO її не знає. */
-export async function lookupGroups(env, streetName, house) {
-  const street = await findStreet(env, streetName);
-  if (!street) return null;
-  const houses = (await findHouses(env, street.id, house)).slice(0, 6);
-  if (!houses.length) return null;
+/** Одна спроба: { groups, complete }; complete = false, якщо вулицю, будинок чи якийсь ввід не знайдено. */
+async function tryLookup(env, streetName, house, maxAge) {
+  const street = await findStreet(env, streetName, maxAge);
+  const houses = street ? (await findHouses(env, street.id, house, maxAge)).slice(0, 6) : [];
   const found = [];
   for (const h of houses) found.push(await yasno(env, '/group', { streetId: street.id, houseId: h.id })); // по черзі, не пачкою
   const groups = [...new Set(found.map(groupCode).filter(Boolean))].sort(byGroup);
-  return groups.length ? groups : null;
+  return { groups, complete: found.length > 0 && !found.includes(null) };
+}
+
+/**
+ * Актуальні черги адреси з YASNO (['GPV1.1', 'GPV33.1']) або null, якщо YASNO її не знає.
+ * Не знайшлось за збереженими id — можливо, YASNO їх змінив: один раз шукаємо вулицю й будинок заново.
+ */
+export async function lookupGroups(env, streetName, house) {
+  let result = await tryLookup(env, streetName, house);
+  if (!result.complete) result = await tryLookup(env, streetName, house, YASNO_ID_RETRY_MS);
+  return result.groups.length ? result.groups : null;
 }
 
 /** GET /lookup?street=&house= → { groups: ['GPV1.1'] } або { groups: null }, якщо YASNO адреси не знає. */
@@ -354,9 +371,13 @@ async function handleStreets(request, env, url) {
 
 /** GET /houses?street=&q= → { houses: [...] } — номери будинків вулиці (вводи об'єднано). */
 async function handleHouses(request, env, url) {
-  const street = await findStreet(env, param(url, 'street', 120));
-  if (!street) return { houses: [] };
-  const list = await yasno(env, '/houses', { streetId: street.id, query: param(url, 'q', 40, 0) });
+  const name = param(url, 'street', 120), query = param(url, 'q', 40, 0);
+  const find = async maxAge => {
+    const street = await findStreet(env, name, maxAge);
+    return street ? await yasno(env, '/houses', { streetId: street.id, query }, maxAge) || [] : [];
+  };
+  let list = await find();
+  if (!list.length) list = await find(YASNO_ID_RETRY_MS); // id вулиці міг змінитися
   const houses = [...new Set(list.map(x => houseBase(x.value)))];
   return { houses: houses.sort((a, b) => a.localeCompare(b, 'uk', { numeric: true })) };
 }

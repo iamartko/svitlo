@@ -77,9 +77,11 @@ console.log('cache: OK');
 const mock = globalThis.fetch;
 let calls = 0;
 globalThis.fetch = async () => { calls++; return new Response('down', { status: 503 }); };
-sql.prepare("UPDATE yasno_cache SET fetched_at = 0").run();
+sql.prepare("UPDATE yasno_cache SET fetched_at = fetched_at - 7 * 3600000").run();
 r = await (await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).json();
-assert.deepEqual(r, { groups: ['GPV20.1'] });                                     // застаріле, але є
+assert.deepEqual(r, { groups: ['GPV20.1'] });                                     // застаріле (до 12 год), але є
+sql.prepare("UPDATE yasno_cache SET fetched_at = fetched_at - 6 * 3600000").run();
+assert.equal((await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).status, 503); // надто стара черга
 clearCache();
 assert.equal((await call('/lookup?' + q({ street: 'вул. Хрещатик', house: '22' }))).status, 503);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM meta").get().n, 0);           // 5xx — без паузи
@@ -99,6 +101,39 @@ for (const blocked of [new Response('<html>Incapsula</html>', { status: 200 }), 
   assert.deepEqual(r, { groups: ['GPV1.1'] });
 }
 console.log('yasno pause: OK');
+
+// YASNO перенумерував вулиці й будинки: за старими id — 404 або порожньо → шукаємо заново, стару чергу не віддаємо.
+const notFound = () => Response.json({ status: 404, code: 'EntryNotFound' }, { status: 404 });
+let renumbered = false, requests = 0;
+globalThis.fetch = async url => {
+  const u = new URL(url), id = u.searchParams.get('streetId'), house = u.searchParams.get('houseId');
+  requests++;
+  const [streetId, houseId, group] = renumbered ? ['2000', '900', 6] : ['1000', '800', 1];
+  if (u.pathname.endsWith('/streets')) return Response.json([{ id: Number(streetId), value: 'вул. Тестова' }]);
+  if (u.pathname.endsWith('/houses')) return Response.json(id === streetId && '5'.includes(u.searchParams.get('query')) ? [{ id: Number(houseId), value: '5' }] : []);
+  return id === streetId && house === houseId ? Response.json({ group, subgroup: 1 }) : notFound();
+};
+const age = h => sql.prepare('UPDATE yasno_cache SET fetched_at = fetched_at - ?').run(h * 3600000);
+const testLookup = async house => (await call('/lookup?' + q({ street: 'вул. Тестова', house }))).json();
+clearCache();
+assert.deepEqual(await testLookup('5'), { groups: ['GPV1.1'] });
+renumbered = true;
+age(4);
+assert.deepEqual(await testLookup('5'), { groups: ['GPV6.1'] });                   // 404 → нові id → нова черга
+renumbered = false;
+clearCache();
+await call('/streets?' + q({ q: 'вул. Тестова' }));                               // збережено лише старий id вулиці
+renumbered = true;
+age(4);
+assert.deepEqual(await (await call('/houses?' + q({ street: 'вул. Тестова', q: '5' }))).json(), { houses: ['5'] });
+assert.deepEqual(await testLookup('77'), { groups: null });                       // такого будинку справді немає
+requests = 0;
+assert.deepEqual(await testLookup('77'), { groups: null });
+assert.equal(requests, 0);                                                        // і повторно YASNO не питаємо
+globalThis.fetch = async url => (/group/.test(new URL(url).pathname) ? notFound() : Response.json([{ id: 7, value: /houses/.test(url) ? '5' : 'вул. Тестова' }]));
+clearCache();
+assert.deepEqual(await testLookup('5'), { groups: null });                        // черги немає й за новими id
+console.log('yasno renumbered: OK');
 
 if (process.env.LIVE) {
   globalThis.fetch = realFetch;
