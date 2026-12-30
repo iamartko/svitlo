@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { dueBoundary, nowBoundary, describeChange, runNotifications, hashCode } from '../src/index.js';
+import { dueBoundary, nowBoundary, describeChange, describePlace, runNotifications, hashCode } from '../src/index.js';
 import { bytesToB64u } from '../src/webpush.js';
 
 /* --- мінімальна імітація D1 --- */
@@ -50,6 +50,25 @@ assert.equal(describeChange(s, 42, 'Дім', false, 'now').title, "💡 Дім: 
 assert.equal(describeChange(s, 36, 'Дім', false, 'now').body, describeChange(s, 36, 'Дім', false).body);
 assert.equal(describeChange(['none', 'off'], 1, 'Дім', false), null);
 console.log('describeChange: OK');
+
+// describePlace — адреса з кількома чергами: кожну рахуємо окремо й називаємо
+const slots = (from, to) => Array.from({ length: 96 }, (_, i) => (i >= from && i < to ? 'off' : 'on'));
+const q = (group, from, to, approximate = false) => ({ group, states: slots(from, to), approximate });
+const two = [q('GPV38.1', 20, 28), q('GPV1.1', 24, 32)];              // 38.1: 10–14, 1.1: 12–16
+assert.deepEqual(describePlace([two[0]], 20, 'Дім'), { title: '🔌 Дім: о 10:00 вимкнуть світло', body: 'За графіком світла не буде до 14:00.', groups: [] });
+assert.deepEqual(describePlace(two, 20, 'Дім'), { title: '🔌 Дім, черга 38.1: о 10:00 вимкнуть світло', body: 'За графіком світла не буде до 14:00.', groups: ['GPV38.1'] });
+assert.equal(describePlace(two, 24, 'Дім', 'now').title, '🔌 Дім, черга 1.1: зараз мають вимкнути світло');
+assert.equal(describePlace(two, 28, 'Дім').title, "💡 Дім, черга 38.1: о 14:00 має з'явитися світло");
+assert.equal(describePlace(two, 26, 'Дім'), null);
+assert.equal(describePlace(two, 20, 'Черга 38.1, Черга 1.1').title, '🔌 Черга 38.1: о 10:00 вимкнуть світло'); // адреса без назви
+assert.deepEqual(describePlace([q('GPV38.1', 20, 28), q('GPV1.1', 20, 28)], 20, 'Дім'),
+  { title: '🔌 Дім, черги 38.1, 1.1: о 10:00 вимкнуть світло', body: 'За графіком світла не буде до 14:00.', groups: ['GPV38.1', 'GPV1.1'] });
+assert.equal(describePlace([q('GPV38.1', 20, 28), q('GPV1.1', 20, 30)], 20, 'Дім').body,
+  'Черга 38.1: За графіком світла не буде до 14:00.\nЧерга 1.1: За графіком світла не буде до 15:00.');
+const swap = describePlace([q('GPV38.1', 20, 28), q('GPV1.1', 28, 32)], 28, 'Дім'); // одну вмикають, іншу вимикають
+assert.equal(swap.title, '🔌 Дім, черга 1.1: о 14:00 вимкнуть світло');
+assert.equal(swap.body, "Черга 1.1: За графіком світла не буде до 16:00.\nЧерга 38.1: о 14:00 має з'явитися світло. За графіком ДТЕК.");
+console.log('describePlace: OK');
 
 /* --- runNotifications --- */
 const hours = st => Object.fromEntries(Array.from({ length: 24 }, (_, i) => [String(i + 1), st(i + 1)]));

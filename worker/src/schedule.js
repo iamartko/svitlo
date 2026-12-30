@@ -53,13 +53,6 @@ export function daySchedule(schedule, factsByYmd, ymd, weekday, group) {
   return { kind: 'none', slots: new Array(48).fill('none') };
 }
 
-const RANK = { none: -1, on: 0, maybe: 1, off: 2 };
-
-/** Найгірший стан серед черг адреси (як крапка в перемикачі на сторінці). */
-export function worstState(states) {
-  return states.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'none');
-}
-
 /**
  * Чи діють зараз графіки. ДТЕК повідомляє це лише текстом (kyiv.json → attention.text), напр.
  * «…введені екстрені відключення… Графіки відключень при цьому не діють…». Та сама перевірка, що й у app.js.

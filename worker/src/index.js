@@ -4,7 +4,7 @@
 //   scheduled — у хвилини біля межі півгодини рахує, кому змінюється стан (за 30 хв і щойно), і надсилає Web Push;
 //               раз на годину (cron RECHECK_CRON) уточнює в YASNO черги адрес зі сповіщеннями.
 import { importVapidKey, sendPush, b64uToBytes } from './webpush.js';
-import { kyivParts, addDaysYmd, slotTime, indexFacts, daySchedule, worstState, schedulesSuspended } from './schedule.js';
+import { kyivParts, addDaysYmd, slotTime, indexFacts, daySchedule, schedulesSuspended } from './schedule.js';
 
 const SCHEDULE_URL = 'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv.json';
 const LEAD_MIN = 30;        // попереджаємо за 30 хв
@@ -428,6 +428,39 @@ export function describeChange(states, k, label, approximate, mode = 'lead') {
   return { title: `${EMOJI[after]} ${label}: ${title}`, body };
 }
 
+const AUTO_LABEL = /^Черга \d+\.\d+(, Черга \d+\.\d+)*$/; // адреса без назви: сайт підписує її чергами
+const CHANGE_ORDER = ['🔌', '⚠️', '💡']; // якщо в одну хвилину зміни різні — у заголовку найважливіша
+
+/**
+ * Сповіщення для адреси на межі k: { title, body, groups } або null, якщо жодна черга не змінюється.
+ * queues — [{ group: 'GPV6.1', states, approximate }]. Одна черга — звичайний текст. Кілька — кожну рахуємо
+ * окремо й називаємо в тексті: «🔌 Дім, черга 6.1: о 18:00 вимкнуть світло». Зміни кількох черг на тій самій
+ * межі — одне сповіщення. groups — черги, яких воно стосується (порожньо, якщо в адреси одна черга).
+ */
+export function describePlace(queues, k, label, mode = 'lead') {
+  if (queues.length === 1) {
+    const msg = describeChange(queues[0].states, k, label, queues[0].approximate, mode);
+    return msg && { ...msg, groups: [] };
+  }
+  const changes = [];
+  for (const q of queues) {
+    const msg = describeChange(q.states, k, '', q.approximate, mode);
+    if (!msg) continue;
+    const [emoji, what] = msg.title.split(' : ');
+    changes.push({ group: q.group, name: q.group.replace(/^GPV/, ''), emoji, what, body: msg.body });
+  }
+  if (!changes.length) return null;
+  changes.sort((a, b) => CHANGE_ORDER.indexOf(a.emoji) - CHANGE_ORDER.indexOf(b.emoji));
+  const { emoji, what } = changes[0];
+  const main = changes.filter(c => c.what === what);
+  const names = (main.length > 1 ? 'черги ' : 'черга ') + main.map(c => c.name).join(', ');
+  const title = AUTO_LABEL.test(label) ? names[0].toUpperCase() + names.slice(1) : `${label}, ${names}`;
+  const same = changes.every(c => c.what === what && c.body === changes[0].body);
+  const body = same ? changes[0].body
+    : changes.map(c => `Черга ${c.name}: ${c.what === what ? '' : c.what + '. '}${c.body}`).join('\n');
+  return { title: `${emoji} ${title}: ${what}`, body, groups: changes.map(c => c.group) };
+}
+
 /**
  * Обидві події, які припадають на цю хвилину. Спершу «зараз» — воно швидше застаріває,
  * тож при вичерпаному ліміті надсилань першим отримує місце.
@@ -489,11 +522,11 @@ async function runEvent(env, ev, budget, loadSchedule) {
   let quiet = 0;     // зміни немає — нічого не пишемо в базу (подію закриває таблиця runs)
   const toSend = [];
   for (const row of rows) {
-    const groups = row.groups.split(',').filter(Boolean);
-    const days = groups.map(groupDays);
-    const states = days[0].slots.map((_, i) => worstState(days.map(d => d.slots[i])));
-    const approximate = days.some(d => d.kinds[ev.k >= 48 ? 1 : 0] === 'plan');
-    const msg = describeChange(states, ev.k, row.label, approximate, ev.type);
+    const queues = row.groups.split(',').filter(Boolean).map(group => {
+      const d = groupDays(group);
+      return { group, states: d.slots, approximate: d.kinds[ev.k >= 48 ? 1 : 0] === 'plan' };
+    });
+    const msg = describePlace(queues, ev.k, row.label, ev.type);
     if (msg) toSend.push({ row, msg }); else quiet++;
   }
 
@@ -506,7 +539,9 @@ async function runEvent(env, ev, budget, loadSchedule) {
       await Promise.all(batch.slice(i, i + 6).map(async ({ row, msg }) => {
         try {
           // Той самий tag, що й у попередження: «зараз» замінює в шторці «за 30 хв», а не додається поруч.
-          const status = await sendPush(row, { ...msg, tag: 'svitlo-' + row.place_id, url: './?p=' + row.place_id }, vapid,
+          // Черги в tag — щоб сповіщення про одну чергу не витісняло сповіщення про іншу.
+          const { title, body, groups } = msg;
+          const status = await sendPush(row, { title, body, tag: ['svitlo', row.place_id, ...groups].join('-'), url: './?p=' + row.place_id }, vapid,
             { ttl: ev.ttl, urgency: 'high' });
           if (status >= 200 && status < 300) sent.push(row.id);
           else if (status === 404 || status === 410) gone.add(row.endpoint);
